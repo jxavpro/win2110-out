@@ -1,0 +1,657 @@
+<Window x:Class="Win2110Control.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Win2110 Out — Virtual SMPTE ST 2110 Output Card"
+        Width="1120" Height="800" MinWidth="960" MinHeight="680"
+        Background="{StaticResource BgBase}"
+        WindowStartupLocation="CenterScreen">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Border Grid.Row="0" Style="{StaticResource CardBorder}" Padding="16,12" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Vertical">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Background="#2563EB" CornerRadius="4" Padding="7,2" Margin="0,0,10,0">
+                            <TextBlock Text="ST 2110" FontWeight="Bold" FontSize="11" Foreground="White"/>
+                        </Border>
+                        <TextBlock Text="Win2110 Out" FontSize="20" FontWeight="Bold"/>
+                        <TextBlock Text="  ·  2110-20 / -21 / -30 / -40  ·  ST 2022-7  ·  PTP v2  ·  NMOS"
+                                   FontSize="12" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock x:Name="EnginePathText" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="0,3,0,0"/>
+                </StackPanel>
+
+                <!-- PTP Badge -->
+                <Border x:Name="PtpHeaderPill" Grid.Column="1" Background="#1E293B" BorderBrush="#334155" BorderThickness="1"
+                        CornerRadius="14" Padding="11,6" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="PtpHeaderDot" Width="8" Height="8" Fill="#6B7280" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="PtpHeaderText" Text="PTP FREE" FontWeight="Bold" FontSize="11"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- NMOS Badge -->
+                <Border x:Name="NmosHeaderPill" Grid.Column="2" Background="#1E293B" BorderBrush="#334155" BorderThickness="1"
+                        CornerRadius="14" Padding="11,6" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="NmosHeaderDot" Width="8" Height="8" Fill="#6B7280" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="NmosHeaderText" Text="NMOS OFF" FontWeight="Bold" FontSize="11"/>
+                    </StackPanel>
+                </Border>
+
+                <StackPanel Grid.Column="3" Orientation="Horizontal">
+                    <Border x:Name="StatusPill" Background="#232833" BorderBrush="#374151" BorderThickness="1"
+                            CornerRadius="14" Padding="12,6" VerticalAlignment="Center" Margin="0,0,10,0">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#6B7280" Margin="0,0,6,0"/>
+                            <TextBlock x:Name="StatusText" Text="STANDBY" FontWeight="Bold" FontSize="11"/>
+                        </StackPanel>
+                    </Border>
+                    <Button x:Name="ToggleBtn" Content="START OUTPUT" Click="ToggleOutput_Click"
+                            Background="#10B981" Foreground="White" BorderThickness="0"
+                            FontWeight="Bold" FontSize="13" Padding="18,9" Cursor="Hand"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Telemetry Strip -->
+        <Grid Grid.Row="1" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{StaticResource CardBorder}" Padding="10,8" Margin="0,0,6,0">
+                <StackPanel>
+                    <TextBlock Text="FPS" Style="{StaticResource LabelStyle}"/>
+                    <TextBlock x:Name="StatFps" Text="0.00" FontSize="16" FontWeight="Bold"/>
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="1" Style="{StaticResource CardBorder}" Padding="10,8" Margin="3,0,3,0">
+                <StackPanel>
+                    <TextBlock Text="VIDEO BITRATE" Style="{StaticResource LabelStyle}"/>
+                    <TextBlock x:Name="StatVideoMbps" Text="0.0 Mbps" FontSize="16" FontWeight="Bold"/>
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="2" Style="{StaticResource CardBorder}" Padding="10,8" Margin="3,0,3,0">
+                <StackPanel>
+                    <TextBlock Text="AUDIO BITRATE" Style="{StaticResource LabelStyle}"/>
+                    <TextBlock x:Name="StatAudioMbps" Text="0.00 Mbps" FontSize="16" FontWeight="Bold"/>
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="3" Style="{StaticResource CardBorder}" Padding="10,8" Margin="3,0,3,0">
+                <StackPanel>
+                    <TextBlock Text="ANC PKTS" Style="{StaticResource LabelStyle}"/>
+                    <TextBlock x:Name="StatAncPkts" Text="0" FontSize="16" FontWeight="Bold"/>
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="4" Style="{StaticResource CardBorder}" Padding="10,8" Margin="3,0,3,0">
+                <StackPanel>
+                    <TextBlock Text="MAX JITTER" Style="{StaticResource LabelStyle}"/>
+                    <TextBlock x:Name="StatJitter" Text="0 µs" FontSize="16" FontWeight="Bold"/>
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="5" Style="{StaticResource CardBorder}" Padding="10,8" Margin="6,0,0,0">
+                <StackPanel>
+                    <TextBlock Text="LATE / ERR" Style="{StaticResource LabelStyle}"/>
+                    <TextBlock x:Name="StatErrors" Text="0 / 0" FontSize="16" FontWeight="Bold"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Main Tabs -->
+        <TabControl Grid.Row="2" Background="Transparent" BorderThickness="0">
+            <TabControl.Resources>
+                <Style TargetType="TabItem">
+                    <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                    <Setter Property="FontSize" Value="12"/>
+                    <Setter Property="Padding" Value="14,7"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="TabItem">
+                                <Border x:Name="Bd" Background="#1A1E27" BorderBrush="#2A303C" BorderThickness="1,1,1,0"
+                                        CornerRadius="6,6,0,0" Padding="{TemplateBinding Padding}" Margin="0,0,4,0" Cursor="Hand">
+                                    <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter TargetName="Bd" Property="Background" Value="#2563EB"/>
+                                        <Setter TargetName="Bd" Property="BorderBrush" Value="#3B82F6"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </TabControl.Resources>
+
+            <!-- TAB 1: Output Card & SDP -->
+            <TabItem Header="Output Card &amp; SDP">
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.2*"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <!-- NIC & Bandwidth -->
+                            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,6">
+                                        <TextBlock Text="PRIMARY NIC (LEG A / RED)" FontWeight="Bold" FontSize="12"/>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <CheckBox x:Name="AudioOnlyCheck" Content="Audio-Only Mode (ST 2110-30)" FontWeight="SemiBold"
+                                                      Margin="0,0,12,0" Checked="AudioOnly_Changed" Unchecked="AudioOnly_Changed"/>
+                                            <Button Content="Refresh" Style="{StaticResource SecondaryButton}" Padding="8,2" FontSize="11" Click="RefreshDevices_Click"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <ComboBox x:Name="NicCombo" SelectionChanged="Config_Changed" Margin="0,0,0,8"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <ProgressBar x:Name="BandwidthBar" Height="8" Minimum="0" Maximum="100" Value="0"
+                                                     Background="#11141A" Foreground="#10B981" BorderThickness="0"/>
+                                        <TextBlock x:Name="BandwidthLabel" Grid.Column="1" FontSize="11" Margin="10,0,0,0"
+                                                   Foreground="{StaticResource TextMuted}" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Video Format & Codec -->
+                            <Border x:Name="VideoCardBorder" Style="{StaticResource CardBorder}" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <TextBlock Text="VIDEO OUTPUT (ST 2110-20 / ST 2110-21)" FontWeight="Bold" FontSize="12" Margin="0,0,0,8"/>
+
+                                    <TextBlock Text="STANDARD (SD / HD / ULTRA HD 2160p60)" Style="{StaticResource LabelStyle}"/>
+                                    <ComboBox x:Name="FormatCombo" SelectionChanged="Format_Changed" Margin="0,0,0,10"/>
+
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="10"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="10"/>
+                                            <ColumnDefinition Width="0.8*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="BIT DEPTH (4:2:2)" Style="{StaticResource LabelStyle}"/>
+                                            <ComboBox x:Name="DepthCombo" SelectionChanged="Config_Changed"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="ST 2110-21 SENDER" Style="{StaticResource LabelStyle}"/>
+                                            <ComboBox x:Name="TpModeCombo" SelectionChanged="Config_Changed"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4">
+                                            <TextBlock Text="TCS (HDR/SDR)" Style="{StaticResource LabelStyle}"/>
+                                            <ComboBox x:Name="TcsCombo" SelectionChanged="Config_Changed"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="1.1*"/>
+                                            <ColumnDefinition Width="8"/>
+                                            <ColumnDefinition Width="0.9*"/>
+                                            <ColumnDefinition Width="8"/>
+                                            <ColumnDefinition Width="0.9*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="INPUT SOURCE" Style="{StaticResource LabelStyle}"/>
+                                            <ComboBox x:Name="VideoSourceCombo" SelectionChanged="VideoSource_Changed"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="TX THREADS" Style="{StaticResource LabelStyle}"/>
+                                            <ComboBox x:Name="TxThreadsCombo" SelectionChanged="Config_Changed"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4">
+                                            <TextBlock Text="CODEC" Style="{StaticResource LabelStyle}"/>
+                                            <ComboBox x:Name="CodecCombo" SelectionChanged="Config_Changed"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <StackPanel x:Name="PatternPanel">
+                                        <TextBlock Text="OVERLAY LABEL" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="PatternLabelBox" Text="WIN2110 OUT" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+
+                                    <StackPanel x:Name="ScreenPanel" Visibility="Collapsed">
+                                        <TextBlock Text="MONITOR TO CAPTURE (DXGI DESKTOP DUPLICATION)" Style="{StaticResource LabelStyle}"/>
+                                        <ComboBox x:Name="MonitorCombo" SelectionChanged="Config_Changed"/>
+                                    </StackPanel>
+
+                                    <StackPanel x:Name="PipePanel" Visibility="Collapsed">
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="1.6*"/>
+                                                <ColumnDefinition Width="10"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0">
+                                                <TextBlock Text="NAMED PIPE PATH" Style="{StaticResource LabelStyle}"/>
+                                                <TextBox x:Name="VideoPipeBox" Text="\\.\pipe\win2110_video" TextChanged="Config_Changed"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2">
+                                                <TextBlock Text="PIXEL FORMAT" Style="{StaticResource LabelStyle}"/>
+                                                <ComboBox x:Name="PipeFormatCombo" SelectionChanged="Config_Changed"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <Button Content="Copy FFmpeg Feed Command" Style="{StaticResource SecondaryButton}"
+                                                HorizontalAlignment="Left" Click="CopyFfmpegFeed_Click"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Audio Settings -->
+                            <Border Style="{StaticResource CardBorder}">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,8">
+                                        <TextBlock Text="AUDIO OUTPUT (ST 2110-30 LEVELS A / B / C)" FontWeight="Bold" FontSize="12"/>
+                                        <CheckBox x:Name="AudioEnabledCheck" Content="Enabled" IsChecked="True"
+                                                  HorizontalAlignment="Right" Checked="Config_Changed" Unchecked="Config_Changed"/>
+                                    </Grid>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="1.4*"/>
+                                            <ColumnDefinition Width="10"/>
+                                            <ColumnDefinition Width="0.9*"/>
+                                            <ColumnDefinition Width="10"/>
+                                            <ColumnDefinition Width="1.1*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="SOURCE" Style="{StaticResource LabelStyle}"/>
+                                            <ComboBox x:Name="AudioSourceCombo" SelectionChanged="Config_Changed"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="CHANNELS" Style="{StaticResource LabelStyle}"/>
+                                            <ComboBox x:Name="AudioChannelsCombo" SelectionChanged="AudioConfig_Changed"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4">
+                                            <TextBlock Text="PTIME / LEVEL" Style="{StaticResource LabelStyle}"/>
+                                            <ComboBox x:Name="AudioPtimeCombo" SelectionChanged="Config_Changed"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- Right Column: Network & SDP -->
+                    <Grid Grid.Column="2">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="PRIMARY MULTICAST / UNICAST (LEG A)" FontWeight="Bold" FontSize="12" Margin="0,0,0,8"/>
+
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.6*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="0.8*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="0.6*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="VIDEO DEST IP" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="VideoIpBox" Text="239.20.0.10" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="PORT" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="VideoPortBox" Text="5004" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="4">
+                                        <TextBlock Text="PT" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="VideoPtBox" Text="96" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.6*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="0.8*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="0.6*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="AUDIO DEST IP" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="AudioIpBox" Text="239.30.0.10" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="PORT" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="AudioPortBox" Text="5006" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="4">
+                                        <TextBlock Text="PT" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="AudioPtBox" Text="97" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="70"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="TTL" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="TtlBox" Text="64" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="SESSION NAME" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="SessionBox" Text="Win2110 Output" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <WrapPanel Margin="0,2,0,0">
+                                    <CheckBox x:Name="LoopbackCheck" Content="Multicast loopback" IsChecked="True" Margin="0,0,12,2" Checked="Config_Changed" Unchecked="Config_Changed"/>
+                                    <CheckBox x:Name="DscpCheck" Content="DSCP QoS" IsChecked="True" Margin="0,0,12,2" Checked="Config_Changed" Unchecked="Config_Changed"/>
+                                    <CheckBox x:Name="VblankCheck" Content="V-blank gap" IsChecked="True" Margin="0,0,0,2" Checked="Config_Changed" Unchecked="Config_Changed"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Row="1" Style="{StaticResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Text="GENERATED SDP (ST 2110-10 / IGMPv3 SSM)" FontWeight="Bold" FontSize="12" Margin="0,0,0,6"/>
+                                <TextBox Grid.Row="1" x:Name="SdpBox" IsReadOnly="True" FontFamily="Consolas" FontSize="11"
+                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                         AcceptsReturn="True" TextWrapping="NoWrap"/>
+                                <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,8,0,0">
+                                    <Button Content="Copy SDP" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="CopySdp_Click"/>
+                                    <Button Content="Save .sdp..." Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="SaveSdp_Click"/>
+                                    <Button Content="Copy FFplay Cmd" Style="{StaticResource SecondaryButton}" Click="CopyFfplay_Click"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <!-- TAB 2: ST 2022-7 Redundancy, ST 2110-40 ANC, PTP v2 -->
+            <TabItem Header="ST 2022-7 · ANC · PTP">
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left: ST 2022-7 -->
+                    <Border Grid.Column="0" Style="{StaticResource CardBorder}" VerticalAlignment="Top">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock Text="ST 2022-7 SEAMLESS REDUNDANCY (LEG B / BLUE)" FontWeight="Bold" FontSize="12"/>
+                                <CheckBox x:Name="St2022_7Check" Content="Enabled" HorizontalAlignment="Right" Checked="Config_Changed" Unchecked="Config_Changed"/>
+                            </Grid>
+
+                            <TextBlock Text="SECONDARY NIC (LEG B)" Style="{StaticResource LabelStyle}"/>
+                            <ComboBox x:Name="NicBCombo" SelectionChanged="Config_Changed" Margin="0,0,0,10"/>
+
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.6*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="0.8*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="VIDEO B DEST IP" Style="{StaticResource LabelStyle}"/>
+                                    <TextBox x:Name="VideoIpBBox" Text="239.20.1.10" TextChanged="Config_Changed"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="PORT B" Style="{StaticResource LabelStyle}"/>
+                                    <TextBox x:Name="VideoPortBBox" Text="5004" TextChanged="Config_Changed"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.6*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="0.8*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="AUDIO B DEST IP" Style="{StaticResource LabelStyle}"/>
+                                    <TextBox x:Name="AudioIpBBox" Text="239.30.1.10" TextChanged="Config_Changed"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="PORT B" Style="{StaticResource LabelStyle}"/>
+                                    <TextBox x:Name="AudioPortBBox" Text="5006" TextChanged="Config_Changed"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.6*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="0.8*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="ANC B DEST IP" Style="{StaticResource LabelStyle}"/>
+                                    <TextBox x:Name="AncIpBBox" Text="239.40.1.10" TextChanged="Config_Changed"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="PORT B" Style="{StaticResource LabelStyle}"/>
+                                    <TextBox x:Name="AncPortBBox" Text="5008" TextChanged="Config_Changed"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock Text="Duplicates identical RTP sequence numbers, timestamps, and SSRCs onto both legs with SDP a=group:DUP and IS-05 dual transport_params[0..1]."
+                                       FontSize="11" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Right: ST 2110-40 ANC + PTP v2 -->
+                    <StackPanel Grid.Column="2">
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <TextBlock Text="ST 2110-40 ANCILLARY DATA (RFC 8331)" FontWeight="Bold" FontSize="12"/>
+                                    <CheckBox x:Name="AncEnabledCheck" Content="Enabled" HorizontalAlignment="Right" Checked="Config_Changed" Unchecked="Config_Changed"/>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.6*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="0.8*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="0.6*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="ANC DEST IP" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="AncIpBox" Text="239.40.0.10" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="PORT" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="AncPortBox" Text="5008" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="4">
+                                        <TextBlock Text="PT" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="AncPtBox" Text="100" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <CheckBox x:Name="AncTcCheck" Content="RP 188 / SMPTE 12M-2 Timecode (DID 0x60 / SDID 0x60)" IsChecked="True" Margin="0,0,0,6" Checked="Config_Changed" Unchecked="Config_Changed"/>
+                                <CheckBox x:Name="AncCcCheck" Content="EIA-708 Closed Captions CDP (DID 0x61 / SDID 0x01)" IsChecked="True" Margin="0,0,0,6" Checked="Config_Changed" Unchecked="Config_Changed"/>
+                                <CheckBox x:Name="AncHdrCheck" Content="HDR Static Metadata + ST 352 VPID (DID 0x51 / 0x41)" IsChecked="True" Checked="Config_Changed" Unchecked="Config_Changed"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorder}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <TextBlock Text="IEEE 1588-2008 PTP v2 (ST 2059-1 / ST 2059-2)" FontWeight="Bold" FontSize="12"/>
+                                    <CheckBox x:Name="PtpEnabledCheck" Content="Enabled" IsChecked="True" HorizontalAlignment="Right" Checked="Config_Changed" Unchecked="Config_Changed"/>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="100"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="PTP DOMAIN" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="PtpDomainBox" Text="127" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Bottom">
+                                        <TextBlock x:Name="PtpStatusDetail" Text="Status: Free-run (waiting for GM on 224.0.1.129:319/320)"
+                                                   FontFamily="Consolas" FontSize="11" Foreground="{StaticResource TextMuted}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Text="Software PTP follower on a regular NIC gives sub-ms epoch alignment (ST 2059-1) and updates SDP/NMOS clock metadata to IEEE1588-2008 when locked. Hardware NICs are required for nanosecond lock."
+                                           FontSize="11" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- TAB 3: NMOS (IS-04 v1.3.2 / IS-05 v1.1.2 / BCP-002-01) -->
+            <TabItem Header="NMOS (IS-04 / IS-05 / BCP-002-01)">
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.1*"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <TextBlock Text="NMOS NODE SERVER (IS-04 v1.3.2 + IS-05 v1.1.2)" FontWeight="Bold" FontSize="12"/>
+                                    <Button x:Name="NmosToggleBtn" Content="START NMOS" HorizontalAlignment="Right"
+                                            Background="#2563EB" Foreground="White" BorderThickness="0"
+                                            Padding="12,5" FontSize="11" FontWeight="Bold" Cursor="Hand" Click="NmosToggle_Click"/>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.8*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="NODE LABEL (BCP-002-01 GROUP PREFIX)" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="NmosLabelBox" Text="Win2110 Out" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="HTTP PORT" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="NmosPortBox" Text="8081" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Text="REGISTRY URL (OPTIONAL — LEAVE BLANK FOR mDNS / P2P)" Style="{StaticResource LabelStyle}"/>
+                                <TextBox x:Name="NmosRegistryBox" Margin="0,0,0,8"/>
+
+                                <WrapPanel Margin="0,0,0,8">
+                                    <CheckBox x:Name="NmosMdnsCheck" Content="mDNS advertise &amp; discover (_nmos-node / _nmos-register)" IsChecked="True" Margin="0,0,14,4"/>
+                                    <CheckBox x:Name="NmosAutoStartCheck" Content="Auto-start NMOS on launch" IsChecked="True" Margin="0,0,0,4"/>
+                                </WrapPanel>
+
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="Re-register / Re-announce" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0" Click="NmosReregister_Click"/>
+                                    <TextBlock x:Name="NmosRegDetail" Text="Not started" FontSize="11" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorder}">
+                            <StackPanel>
+                                <TextBlock Text="API ENDPOINTS &amp; TRANSPORT FILES" FontWeight="Bold" FontSize="12" Margin="0,0,0,8"/>
+                                <TextBlock Text="IS-04 NODE API" Style="{StaticResource LabelStyle}"/>
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBox x:Name="NmosNodeUrlBox" IsReadOnly="True" FontFamily="Consolas" FontSize="11"/>
+                                    <Button Grid.Column="1" Content="Copy" Style="{StaticResource SecondaryButton}" Margin="6,0,0,0" Click="CopyNmosNodeUrl_Click"/>
+                                </Grid>
+                                <TextBlock Text="IS-05 CONNECTION API" Style="{StaticResource LabelStyle}"/>
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBox x:Name="NmosConnUrlBox" IsReadOnly="True" FontFamily="Consolas" FontSize="11"/>
+                                    <Button Grid.Column="1" Content="Copy" Style="{StaticResource SecondaryButton}" Margin="6,0,0,0" Click="CopyNmosConnUrl_Click"/>
+                                </Grid>
+                                <TextBlock Text="VIDEO / AUDIO / ANC TRANSPORTFILES" Style="{StaticResource LabelStyle}"/>
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBox x:Name="NmosVideoSdpUrlBox" IsReadOnly="True" FontFamily="Consolas" FontSize="11"/>
+                                    <Button Grid.Column="1" Content="VID" Style="{StaticResource SecondaryButton}" Margin="6,0,0,0" Click="CopyNmosVideoSdpUrl_Click"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBox x:Name="NmosAudioSdpUrlBox" IsReadOnly="True" FontFamily="Consolas" FontSize="11"/>
+                                    <Button Grid.Column="1" Content="AUD" Style="{StaticResource SecondaryButton}" Margin="6,0,0,0" Click="CopyNmosAudioSdpUrl_Click"/>
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBox x:Name="NmosAncSdpUrlBox" IsReadOnly="True" FontFamily="Consolas" FontSize="11"/>
+                                    <Button Grid.Column="1" Content="ANC" Style="{StaticResource SecondaryButton}" Margin="6,0,0,0" Click="CopyNmosAncSdpUrl_Click"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <Grid Grid.Column="2">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="PERSISTENT NMOS UUIDS (nmos_ids.json)" FontWeight="Bold" FontSize="12" Margin="0,0,0,6"/>
+                                <TextBox x:Name="NmosIdsBox" IsReadOnly="True" FontFamily="Consolas" FontSize="10.5"
+                                         AcceptsReturn="True" TextWrapping="NoWrap" Height="150"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Row="1" Style="{StaticResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Text="NMOS ACTIVITY LOG" FontWeight="Bold" FontSize="12" Margin="0,0,0,6"/>
+                                <TextBox Grid.Row="1" x:Name="NmosLogBox" IsReadOnly="True" FontFamily="Consolas" FontSize="11"
+                                         VerticalScrollBarVisibility="Auto" AcceptsReturn="True" TextWrapping="Wrap"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <!-- Footer -->
+        <Border Grid.Row="3" Style="{StaticResource CardBorder}" Padding="10,7" Margin="0,10,0,0">
+            <TextBlock x:Name="FooterLog" Text="Ready." FontFamily="Consolas" FontSize="11" Foreground="{StaticResource TextMuted}"/>
+        </Border>
+    </Grid>
+</Window>

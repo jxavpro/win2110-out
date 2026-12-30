@@ -1,0 +1,39 @@
+# Win2110 Out — Virtual SMPTE ST 2110 Output Device for Windows
+
+A software-based **SMPTE ST 2110 output device** for Windows targeting regular NICs, with a dark broadcast WPF control panel.
+
+## Launch
+
+Double-click **`Launch_Win2110Out.bat`** (runs `gui\bin\Release\net10.0-windows\Win2110Control.exe` with the bundled `win2110_out.exe`).
+
+## Standards & Features
+
+- **Video Formats (32 presets)**:
+  - **SD**: `525i59.94 NTSC` (`720x486`, `BT601-5`), `625i50 PAL` (`720x576`, `BT601-5`)
+  - **HD**: `720p50`, `720p59.94`, `720p60`, `1080i50`, `1080i59.94`, `1080i60`, `1080p23.98`, `1080p24`, `1080p25`, `1080p29.97`, `1080p30`, `1080p47.95`, `1080p48`, `1080p50`, `1080p59.94`, `1080p60`, `1080PsF25`, `1080PsF29.97`, `1080PsF30`
+  - **Ultra HD (4K)**: `2160p23.98`, `2160p24`, `2160p25`, `2160p29.97`, `2160p30`, `2160p47.95`, `2160p48`, `2160p50`, `2160p59.94`, `2160p60`
+  - **Lab**: `360p25`
+- **ST 2110-20 (Uncompressed Video)**: RFC 4175 YCbCr-4:2:2 8-bit/10-bit, progressive + interlaced (`F=0/1`) + PsF, `BT601-5` / `BT709`, `SDR` / `HLG` / `PQ`, `a=source-filter:` SSM signaling for IGMPv3 receivers.
+- **ST 2110-21 (Traffic Shaping)**: Selectable `2110TPN` (Narrow), `2110TPNL` (Narrow Linear), or `2110TPW` (Wide) software QPC pacing.
+- **ST 2110-30 (PCM Audio)**: Levels A / B / **C** (1–64 channels, 48 kHz `L24`, `1 ms` or `0.125 ms` packet time) + **Audio-Only Mode** (`--audio-only`).
+- **ST 2110-40 (Ancillary Data / RFC 8331)**: RP 188 / ST 12M-2 Timecode (`0x60/0x60`), EIA-708 CDP Closed Captions (`0x61/0x01`), ST 352 VPID (`0x41/0x01`), and HDR Static Metadata (`0x51/0x01`).
+- **ST 2022-7 (Seamless Redundancy)**: Dual-leg Red (A) / Blue (B) output on Video, Audio, and Ancillary with identical RTP sequence numbers, timestamps, and SSRCs, `a=group:DUP` in SDP, and dual `transport_params[0..1]` in IS-05.
+- **IEEE 1588-2008 PTP v2 (ST 2059-1 / ST 2059-2)**: Software PTP v2 follower listening on UDP `319`/`320` (`224.0.1.129`, default domain `127`). Updates SDP (`a=ts-refclk:ptp=IEEE1588-2008:...`) and NMOS `clocks` when locked.
+- **NMOS**:
+  - **IS-04 v1.3.2** (+ `v1.2` fallback) Node API & Registration Client with heartbeats and clean DELETE
+  - **mDNS / DNS-SD**: Advertises `_nmos-node._tcp.local.` (for peer-to-peer auto-discovery) and discovers `_nmos-register._tcp.local.` with proper NIC multicast binding, QU unicast-response bit, and TXT `api_ver`/`api_proto`/`pri` parsing
+  - **IS-05 v1.1.2** Connection API with single-essence SDPs & dual-leg ST 2022-7 `PATCH /staged`
+  - **BCP-002-01** Natural Grouping (`urn:x-nmos:tag:grouphint/v1.0`)
+  - Auto-start enabled on launch (configurable in the NMOS tab)
+
+## Hardware / Proprietary Caveats on a Regular Windows NIC
+
+- **Blackmagic IP10 codec**: Proprietary Blackmagic format requiring DeckLink IP hardware/licensed SDK; it is shown disabled in the Codec selector rather than faked.
+- **Timing & PTP accuracy**: Software QPC pacing & software PTP timestamping on a regular Windows NIC provide ~tens-to-hundreds of microseconds jitter / sub-ms offset — not hardware nanosecond PTP lock or strict hardware `VRX`/`Cinst` shaping.
+- **NIC bandwidth**: `2160p59.94/60` 10-bit uncompressed requires **~10–12 Gbps** (25 GbE NIC); `1080p59.94` 10-bit needs **~2.6 Gbps** (5/10 GbE); `1080p25` / `720p50` 8-bit fits on **1 GbE**.
+- **NMOS mDNS firewall**: Allow `Win2110Control.exe` on **UDP 5353** (mDNS), **TCP 8081** (NMOS HTTP), and **UDP 319/320** (PTP) in Windows Firewall on Private networks.
+
+## Rebuilding
+
+- Engine (MSVC C++20, static `/MT`): `engine\build_engine.bat`
+- Control Panel (.NET 10 WPF + ASP.NET Core): `dotnet build gui\Win2110Control.csproj -c Release`
