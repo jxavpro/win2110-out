@@ -77,7 +77,10 @@ static void print_usage() {
         << "  --audio-source <mode>       tone | loopback | pipe | silence\n"
         << "  --audio-channels <n>        1, 2, 4, 8, 16, 32, or 64 (Level C = up to 64ch @ 0.125ms)\n"
         << "  --audio-ptime <ms>          1 (Level A) or 0.125 (Level B/C)\n"
-        << "  --audio-pipe <path>         Named pipe path\n\n"
+        << "  --audio-pipe <path>         Named pipe path\n"
+        << "  --audio-gain-db <db>        Master audio gain in dB (-60..+12, default: 0)\n"
+        << "  --audio-mute                Start audio muted\n"
+        << "  --audio-map <csv>           0-based input->output channel map (e.g. 1,0 swaps L/R; -1 mutes)\n\n"
         << "Ancillary (ST 2110-40 / RFC 8331):\n"
         << "  --anc                       Enable ST 2110-40 ancillary stream\n"
         << "  --anc-ip <ip>               Ancillary destination IP (default: 239.40.0.10)\n"
@@ -217,6 +220,9 @@ static bool parse_args(int argc, char** argv, Config& cfg, std::string& err) {
         else if (a == "--audio-channels") { const char* v = need("--audio-channels"); if (!v) return false; cfg.audio_channels = parse_u32_auto(v); }
         else if (a == "--audio-ptime") { const char* v = need("--audio-ptime"); if (!v) return false; cfg.audio_ptime_ms = std::stod(v); }
         else if (a == "--audio-pipe") { const char* v = need("--audio-pipe"); if (!v) return false; cfg.audio_pipe_name = v; }
+        else if (a == "--audio-gain-db") { const char* v = need("--audio-gain-db"); if (!v) return false; cfg.audio_gain_db = std::clamp(std::stod(v), -60.0, 12.0); }
+        else if (a == "--audio-mute") cfg.audio_mute = true;
+        else if (a == "--audio-map") { const char* v = need("--audio-map"); if (!v) return false; cfg.audio_map_csv = v; }
         else if (a == "--local-ip") { const char* v = need("--local-ip"); if (!v) return false; cfg.local_ip = v; }
         else if (a == "--video-ip") { const char* v = need("--video-ip"); if (!v) return false; cfg.video_dest_ip = v; }
         else if (a == "--video-port") { const char* v = need("--video-port"); if (!v) return false; cfg.video_port = static_cast<uint16_t>(parse_u32_auto(v)); }
@@ -481,13 +487,32 @@ int main(int argc, char** argv) {
                   << ",\"estAudioMbps\":" << cfg.estimated_audio_mbps() << "}\n" << std::flush;
     }
 
-    // Optional stdin "stop" listener for GUI
+    VideoStats vstats;
+    AudioStats astats;
+    AudioControl audio_ctrl;
+    audio_ctrl.set_gain_db(cfg.audio_gain_db);
+    audio_ctrl.muted.store(cfg.audio_mute, std::memory_order_relaxed);
+    if (!cfg.audio_map_csv.empty()) {
+        audio_ctrl.set_map_csv(cfg.audio_map_csv, static_cast<int>(cfg.audio_channels));
+    }
+    AncStats anc_stats;
+    std::atomic<uint32_t> live_video_rtp_ts {0};
+    std::atomic<uint32_t> live_audio_rtp_ts {0};
+    std::atomic<uint64_t> rtcp_pkts_sent {0};
+
+    // Optional stdin control listener for GUI (supports stop/quit + live audio_gain, audio_mute, audio_map!)
     std::thread stop_listener;
     if (!cfg.pipe_use_stdin && cfg.json_status) {
-        stop_listener = std::thread([] {
+        stop_listener = std::thread([&audio_ctrl, &cfg] {
             std::string line;
             while (std::getline(std::cin, line)) {
-                if (line.find("stop") != std::string::npos || line.find("quit") != std::string::npos) {
+                if (line.rfind("audio_gain ", 0) == 0) {
+                    try { audio_ctrl.set_gain_db(std::stod(line.substr(11))); } catch (...) {}
+                } else if (line.rfind("audio_mute ", 0) == 0) {
+                    audio_ctrl.muted.store(line.find('1') != std::string::npos, std::memory_order_relaxed);
+                } else if (line.rfind("audio_map ", 0) == 0) {
+                    audio_ctrl.set_map_csv(line.substr(10), static_cast<int>(cfg.audio_channels));
+                } else if (line.find("stop") != std::string::npos || line.find("quit") != std::string::npos) {
                     g_stop.store(true);
                     break;
                 }
@@ -495,13 +520,6 @@ int main(int argc, char** argv) {
         });
         stop_listener.detach();
     }
-
-    VideoStats vstats;
-    AudioStats astats;
-    AncStats anc_stats;
-    std::atomic<uint32_t> live_video_rtp_ts {0};
-    std::atomic<uint32_t> live_audio_rtp_ts {0};
-    std::atomic<uint64_t> rtcp_pkts_sent {0};
 
     // Audio pipeline
     std::unique_ptr<AudioRingBuffer> audio_ring;
@@ -523,7 +541,7 @@ int main(int argc, char** argv) {
         audio_thread = std::thread([&] {
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
             St2110AudioSender asender(cfg, audio_sock_a, cfg.st2022_7_enabled ? &audio_sock_b : nullptr,
-                                      astats, audio_ring.get(), ptp.get(), &live_audio_rtp_ts);
+                                      astats, audio_ring.get(), ptp.get(), &live_audio_rtp_ts, &audio_ctrl);
             asender.run(g_stop);
         });
     }
@@ -886,6 +904,12 @@ int main(int argc, char** argv) {
         uint64_t cur_apkts  = astats.packets_sent.load();
         uint64_t cur_anc    = anc_stats.packets_sent.load();
         uint64_t cur_rtcp   = rtcp_pkts_sent.load();
+        auto to_db = [](float lin) -> double {
+            return (lin <= 0.0001f) ? -80.0 : std::max(-80.0, 20.0 * std::log10(static_cast<double>(lin)));
+        };
+        double peak_db_l = to_db(astats.peak_lin_l.exchange(0.0f));
+        double peak_db_r = to_db(astats.peak_lin_r.exchange(0.0f));
+        double peak_db_m = to_db(astats.peak_lin_max.exchange(0.0f));
 
         double fps_actual = static_cast<double>(cur_frames - prev_frames) / dt;
         double v_mbps = (static_cast<double>(cur_vbytes - prev_vbytes) * 8.0) / (dt * 1e6);
@@ -902,6 +926,7 @@ int main(int argc, char** argv) {
             std::printf("{\"event\":\"stats\",\"uptime\":%.1f,\"fps\":%.2f,\"videoMbps\":%.2f,"
                         "\"audioMbps\":%.2f,\"pps\":%.0f,\"frames\":%llu,\"audioPkts\":%llu,\"ancPkts\":%llu,\"rtcpPkts\":%llu,"
                         "\"lateFrames\":%llu,\"errors\":%llu,\"maxJitterUs\":%llu,"
+                        "\"audioPeakDb\":[%.1f,%.1f,%.1f],"
                         "\"ptpLocked\":%s,\"ptpDomain\":%u,\"ptpGmId\":\"%s\",\"ptpOffsetUs\":%lld,\"ipmx\":%s}\n",
                         uptime, fps_actual, v_mbps, a_mbps, pps,
                         static_cast<unsigned long long>(cur_frames),
@@ -911,6 +936,7 @@ int main(int argc, char** argv) {
                         static_cast<unsigned long long>(cur_late),
                         static_cast<unsigned long long>(cur_verr),
                         static_cast<unsigned long long>(cur_jitter),
+                        peak_db_l, peak_db_r, peak_db_m,
                         ps.locked ? "true" : "false",
                         static_cast<unsigned>(ps.domain),
                         json_escape(ps.gm_id).c_str(),

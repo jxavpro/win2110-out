@@ -54,6 +54,7 @@ public class NmosNodeService : IAsyncDisposable
     private string _verAncSender = TaiClock.NowVersion();
 
     public event Action<NmosPatchEvent>? OnSenderActivated;
+    public event Action<string>? OnChannelMapChanged;
     public event Action<string>? OnLog;
     public event Action? OnResourcesChanged;
 
@@ -474,6 +475,7 @@ public class NmosNodeService : IAsyncDisposable
             catch { return Results.BadRequest(new { code = 400, error = "Invalid JSON payload" }); }
             if (req == null) return Results.BadRequest(new { code = 400, error = "Empty JSON payload" });
 
+            string mapCsv;
             lock (_lock)
             {
                 if (req.TryGetPropertyValue("action", out var actionNode) && actionNode is JsonObject actionObj &&
@@ -492,9 +494,18 @@ public class NmosNodeService : IAsyncDisposable
                         _is08Map[kv.Key] = (inp, Math.Clamp(srcCh, 0, _snapshot.AudioChannels - 1));
                     }
                 }
+                var csvList = new List<string>(_snapshot.AudioChannels);
+                for (int i = 0; i < _snapshot.AudioChannels; i++)
+                {
+                    string key = i.ToString();
+                    if (_is08Map.TryGetValue(key, out var e) && e.Input != null) csvList.Add(e.ChannelIndex.ToString());
+                    else csvList.Add("-1");
+                }
+                mapCsv = string.Join(",", csvList);
             }
             string actId = Guid.NewGuid().ToString();
-            OnLog?.Invoke($"IS-08 channel map updated (activation {actId})");
+            OnLog?.Invoke($"IS-08 channel map updated ({mapCsv}, activation {actId})");
+            OnChannelMapChanged?.Invoke(mapCsv);
             return Results.Json(new
             {
                 activation_id = actId,

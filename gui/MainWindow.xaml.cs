@@ -113,6 +113,7 @@ public partial class MainWindow : Window
         _nmosRegistry.OnLog += msg => Dispatcher.BeginInvoke(() => AppendNmosLog(msg));
         _nmosRegistry.OnStatusChanged += (state, detail) => Dispatcher.BeginInvoke(() => UpdateNmosStatusBadge(state, detail));
         _nmosNode.OnSenderActivated += ev => Dispatcher.BeginInvoke(() => ApplyNmosPatch(ev));
+        _nmosNode.OnChannelMapChanged += csv => Dispatcher.BeginInvoke(() => ApplyIs08MapFromNmos(csv));
 
         NmosIdsBox.Text =
             $"Node ID:      {_nmosIds.NodeId}\r\n" +
@@ -172,6 +173,18 @@ public partial class MainWindow : Window
 
         AudioPtimeCombo.ItemsSource = new[] { "1 ms (Level A)", "0.125 ms (Level B / C)" };
         AudioPtimeCombo.SelectedIndex = 0;
+
+        AudioMapPresetCombo.ItemsSource = new[]
+        {
+            "1:1 Identity",
+            "Swap L / R",
+            "Mono (Ch 1 → All)",
+            "Mono (Ch 2 → All)",
+            "Mute Ch 1",
+            "Mute Ch 2",
+            "Custom"
+        };
+        AudioMapPresetCombo.SelectedIndex = 0;
 
         RefreshDevices();
         _initializing = false;
@@ -303,6 +316,101 @@ public partial class MainWindow : Window
         VideoCardBorder.IsEnabled = !ao;
         if (ao) AudioEnabledCheck.IsChecked = true;
         UpdatePreviewAndBudget();
+    }
+
+    private string _lastScreenInfo = "";
+    private string _lastGpuInfo = "";
+
+    private void SendEngineCommand(string cmd)
+    {
+        try
+        {
+            if (_engineProc != null && !_engineProc.HasExited)
+            {
+                _engineProc.StandardInput.WriteLine(cmd);
+                _engineProc.StandardInput.Flush();
+            }
+        }
+        catch { }
+    }
+
+    private string CurrentAudioMapZeroBasedCsv()
+    {
+        int nch = int.TryParse(AudioChannelsCombo.SelectedItem as string, out var cVal) ? cVal : 2;
+        string raw = (AudioMapCustomBox.Text ?? "").Trim();
+        if (string.IsNullOrEmpty(raw))
+            return string.Join(",", Enumerable.Range(0, nch));
+        var parts = raw.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var mapped = new List<string>(nch);
+        for (int i = 0; i < nch; i++)
+        {
+            if (i < parts.Length && int.TryParse(parts[i], out int oneBased))
+            {
+                int z = oneBased <= 0 ? -1 : (oneBased - 1);
+                mapped.Add(z >= nch ? "-1" : z.ToString());
+            }
+            else
+            {
+                mapped.Add(i.ToString());
+            }
+        }
+        return string.Join(",", mapped);
+    }
+
+    private void AudioGain_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_initializing || AudioGainLabel == null) return;
+        double db = e.NewValue;
+        AudioGainLabel.Text = db <= -59.5 ? "-inf dB" : $"{db:+0.0;-0.0;0.0} dB";
+        SendEngineCommand($"audio_gain {db:F1}");
+    }
+
+    private void AudioMute_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializing) return;
+        SendEngineCommand($"audio_mute {(AudioMuteCheck.IsChecked == true ? 1 : 0)}");
+    }
+
+    private void AudioMapPreset_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing) return;
+        int nch = int.TryParse(AudioChannelsCombo.SelectedItem as string, out var cVal) ? cVal : 2;
+        int idx = AudioMapPresetCombo.SelectedIndex;
+        if (idx == 6) return; // Custom
+        string[] list = idx switch
+        {
+            1 => Enumerable.Range(0, nch).Select(i => i == 0 ? (nch > 1 ? "2" : "1") : (i == 1 ? "1" : (i + 1).ToString())).ToArray(),
+            2 => Enumerable.Repeat("1", nch).ToArray(),
+            3 => Enumerable.Repeat(nch > 1 ? "2" : "1", nch).ToArray(),
+            4 => Enumerable.Range(0, nch).Select(i => i == 0 ? "0" : (i + 1).ToString()).ToArray(),
+            5 => Enumerable.Range(0, nch).Select(i => i == 1 ? "0" : (i + 1).ToString()).ToArray(),
+            _ => Enumerable.Range(1, nch).Select(i => i.ToString()).ToArray(),
+        };
+        _initializing = true;
+        AudioMapCustomBox.Text = string.Join(",", list);
+        _initializing = false;
+        SendEngineCommand($"audio_map {CurrentAudioMapZeroBasedCsv()}");
+    }
+
+    private void AudioMapCustom_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (_initializing) return;
+        _initializing = true;
+        AudioMapPresetCombo.SelectedIndex = 6; // Custom
+        _initializing = false;
+        SendEngineCommand($"audio_map {CurrentAudioMapZeroBasedCsv()}");
+    }
+
+    private void ApplyIs08MapFromNmos(string zeroBasedCsv)
+    {
+        var parts = zeroBasedCsv.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var oneBased = parts.Select(p => int.TryParse(p, out int z) ? (z < 0 ? "0" : (z + 1).ToString()) : "0");
+        _initializing = true;
+        AudioMapPresetCombo.SelectedIndex = 6;
+        AudioMapCustomBox.Text = string.Join(",", oneBased);
+        _initializing = false;
+        SendEngineCommand($"audio_map {zeroBasedCsv}");
+        FooterLog.Text = $"IS-08 map applied live: {AudioMapCustomBox.Text}";
     }
 
     private void AudioConfig_Changed(object sender, SelectionChangedEventArgs e)
@@ -527,6 +635,10 @@ public partial class MainWindow : Window
             args.Add($"--audio-source {aSrc}");
             args.Add($"--audio-channels {snap.AudioChannels}");
             args.Add($"--audio-ptime {snap.AudioPtimeMs}");
+            args.Add($"--audio-gain-db {AudioGainSlider.Value:F1}");
+            if (AudioMuteCheck.IsChecked == true) args.Add("--audio-mute");
+            string mapCsv = CurrentAudioMapZeroBasedCsv();
+            if (!string.IsNullOrEmpty(mapCsv)) args.Add($"--audio-map {mapCsv}");
         }
         else args.Add("--no-audio");
 
@@ -590,9 +702,29 @@ public partial class MainWindow : Window
             CreateNoWindow = true,
         };
 
+        _lastScreenInfo = "";
+        _lastGpuInfo = "";
         _engineProc = new Process { StartInfo = psi, EnableRaisingEvents = true };
         _engineProc.OutputDataReceived += (_, ev) => { if (!string.IsNullOrWhiteSpace(ev.Data)) Dispatcher.BeginInvoke(() => HandleEngineJson(ev.Data)); };
-        _engineProc.ErrorDataReceived += (_, ev) => { if (!string.IsNullOrWhiteSpace(ev.Data)) Dispatcher.BeginInvoke(() => FooterLog.Text = ev.Data); };
+        _engineProc.ErrorDataReceived += (_, ev) =>
+        {
+            if (string.IsNullOrWhiteSpace(ev.Data)) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (ev.Data.StartsWith("Screen capture ", StringComparison.Ordinal))
+                    _lastScreenInfo = ev.Data;
+                else if (ev.Data.StartsWith("GPU converter", StringComparison.Ordinal))
+                    _lastGpuInfo = ev.Data;
+                else
+                {
+                    FooterLog.Text = ev.Data;
+                    return;
+                }
+                FooterLog.Text = string.IsNullOrEmpty(_lastScreenInfo)
+                    ? _lastGpuInfo
+                    : (string.IsNullOrEmpty(_lastGpuInfo) ? _lastScreenInfo : $"{_lastScreenInfo}  |  {_lastGpuInfo}");
+            });
+        };
         _engineProc.Exited += (_, _) => Dispatcher.BeginInvoke(() => SetRunningUi(false));
 
         try
@@ -690,6 +822,19 @@ public partial class MainWindow : Window
                 PtpStatusDetail.Text = locked
                     ? $"LOCKED  GM={gm}  dom={dom}  offset={offUs} µs"
                     : $"Free-run (waiting for GM on 224.0.1.129:319/320, dom={dom})";
+
+                if (root.TryGetProperty("audioPeakDb", out var pkArr) && pkArr.GetArrayLength() >= 3)
+                {
+                    double pkL = pkArr[0].GetDouble();
+                    double pkR = pkArr[1].GetDouble();
+                    double pkM = pkArr[2].GetDouble();
+                    AudioMeterBar.Value = Math.Clamp(pkM, -60, 0);
+                    AudioMeterBar.Foreground = new SolidColorBrush(
+                        pkM > -3.0 ? Color.FromRgb(225, 29, 72) :
+                        pkM > -12.0 ? Color.FromRgb(245, 158, 11) :
+                        Color.FromRgb(16, 185, 129));
+                    AudioPeakLabel.Text = pkM <= -79.0 ? "-inf dBFS" : $"L{pkL:F0} R{pkR:F0} dB";
+                }
 
                 if (root.TryGetProperty("rtcpPkts", out var rtcpProp))
                 {
@@ -849,7 +994,7 @@ public partial class MainWindow : Window
 
     private void CopyFfplay_Click(object sender, RoutedEventArgs e)
     {
-        string cmd = $"ffplay -protocol_whitelist file,rtp,udp -i \"{_activeSdpPath}\"";
+        string cmd = $"ffplay -probesize 32M -buffer_size 67108864 -reorder_queue_size 4096 -max_delay 200000 -protocol_whitelist file,rtp,udp -i \"{_activeSdpPath}\"";
         Clipboard.SetText(cmd);
         FooterLog.Text = $"Copied: {cmd}";
     }

@@ -202,6 +202,9 @@ struct Config {
     bool capture_cursor = true;
     std::string video_pipe_name = R"(\\.\pipe\win2110_video)";
     std::string audio_pipe_name = R"(\\.\pipe\win2110_audio)";
+    double audio_gain_db = 0.0;
+    bool audio_mute = false;
+    std::string audio_map_csv;
     PipePixelFormat pipe_pixfmt = PipePixelFormat::UYVY;
     bool pipe_use_stdin = false;
 

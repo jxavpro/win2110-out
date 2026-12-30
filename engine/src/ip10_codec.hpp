@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <algorithm>
+#include <vector>
+#include <thread>
 
 namespace win2110 {
 namespace ip10 {
@@ -61,55 +63,66 @@ inline void encode_bgra_to_ip10(const uint8_t* bgra,
                                 uint32_t height,
                                 bool bt601,
                                 uint8_t* dst) {
-    for (uint32_t y = 0; y < height; ++y) {
-        const uint8_t* row = bgra + static_cast<size_t>(y) * src_stride;
-        uint8_t* out = dst + static_cast<size_t>(y) * (width * 2);
+    auto slice = [&](uint32_t y_start, uint32_t y_end) {
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            const uint8_t* row = bgra + static_cast<size_t>(y) * src_stride;
+            uint8_t* out = dst + static_cast<size_t>(y) * (width * 2);
 
-        // Reset all 4 independent 4:2:2 context tables at start of row (prev sample = 0x200)
-        int tbl_cb = kDefaultTable;
-        int tbl_y0 = kDefaultTable;
-        int tbl_cr = kDefaultTable;
-        int tbl_y1 = kDefaultTable;
+            // Reset all 4 independent 4:2:2 context tables at start of row (prev sample = 0x200)
+            int tbl_cb = kDefaultTable;
+            int tbl_y0 = kDefaultTable;
+            int tbl_cr = kDefaultTable;
+            int tbl_y1 = kDefaultTable;
 
-        for (uint32_t x = 0; x < width; x += 2) {
-            int b0 = row[0], g0 = row[1], r0 = row[2];
-            int b1 = row[4], g1 = row[5], r1 = row[6];
-            row += 8;
+            for (uint32_t x = 0; x < width; x += 2) {
+                int b0 = row[0], g0 = row[1], r0 = row[2];
+                int b1 = row[4], g1 = row[5], r1 = row[6];
+                row += 8;
 
-            int y0, y1, cb, cr;
-            int rm = r0 + r1, gm = g0 + g1, bm = b0 + b1;
-            if (bt601) {
-                // BT.601 narrow-range 10-bit (Q8)
-                y0 = 64 + ((263 * r0 + 516 * g0 + 100 * b0 + 128) >> 8);
-                y1 = 64 + ((263 * r1 + 516 * g1 + 100 * b1 + 128) >> 8);
-                cb = 512 + ((-152 * rm - 298 * gm + 450 * bm + 256) >> 9);
-                cr = 512 + ((450 * rm - 377 * gm - 73 * bm + 256) >> 9);
-            } else {
-                // BT.709 narrow-range 10-bit (Q8)
-                y0 = 64 + ((187 * r0 + 629 * g0 + 63 * b0 + 128) >> 8);
-                y1 = 64 + ((187 * r1 + 629 * g1 + 63 * b1 + 128) >> 8);
-                cb = 512 + ((-103 * rm - 347 * gm + 450 * bm + 256) >> 9);
-                cr = 512 + ((450 * rm - 409 * gm - 41 * bm + 256) >> 9);
+                int y0, y1, cb, cr;
+                int rm = r0 + r1, gm = g0 + g1, bm = b0 + b1;
+                if (bt601) {
+                    y0 = 64 + ((263 * r0 + 516 * g0 + 100 * b0 + 128) >> 8);
+                    y1 = 64 + ((263 * r1 + 516 * g1 + 100 * b1 + 128) >> 8);
+                    cb = 512 + ((-152 * rm - 298 * gm + 450 * bm + 256) >> 9);
+                    cr = 512 + ((450 * rm - 377 * gm - 73 * bm + 256) >> 9);
+                } else {
+                    y0 = 64 + ((187 * r0 + 629 * g0 + 63 * b0 + 128) >> 8);
+                    y1 = 64 + ((187 * r1 + 629 * g1 + 63 * b1 + 128) >> 8);
+                    cb = 512 + ((-103 * rm - 347 * gm + 450 * bm + 256) >> 9);
+                    cr = 512 + ((450 * rm - 409 * gm - 41 * bm + 256) >> 9);
+                }
+
+                y0 = std::clamp(y0, 64, 940);
+                y1 = std::clamp(y1, 64, 940);
+                cb = std::clamp(cb, 64, 960);
+                cr = std::clamp(cr, 64, 960);
+
+                int dec_cb, dec_y0, dec_cr, dec_y1;
+                out[0] = encode_sample(tbl_cb, cb, dec_cb);
+                out[1] = encode_sample(tbl_y0, y0, dec_y0);
+                out[2] = encode_sample(tbl_cr, cr, dec_cr);
+                out[3] = encode_sample(tbl_y1, y1, dec_y1);
+
+                tbl_cb = next_table(dec_cb);
+                tbl_y0 = next_table(dec_y0);
+                tbl_cr = next_table(dec_cr);
+                tbl_y1 = next_table(dec_y1);
+                out += 4;
             }
-
-            y0 = std::clamp(y0, 64, 940);
-            y1 = std::clamp(y1, 64, 940);
-            cb = std::clamp(cb, 64, 960);
-            cr = std::clamp(cr, 64, 960);
-
-            int dec_cb, dec_y0, dec_cr, dec_y1;
-            out[0] = encode_sample(tbl_cb, cb, dec_cb);
-            out[1] = encode_sample(tbl_y0, y0, dec_y0);
-            out[2] = encode_sample(tbl_cr, cr, dec_cr);
-            out[3] = encode_sample(tbl_y1, y1, dec_y1);
-
-            tbl_cb = next_table(dec_cb);
-            tbl_y0 = next_table(dec_y0);
-            tbl_cr = next_table(dec_cr);
-            tbl_y1 = next_table(dec_y1);
-            out += 4;
         }
+    };
+    const uint32_t n = (width * height >= 1280u * 720u) ? 4u : 1u;
+    if (n == 1u) { slice(0, height); return; }
+    std::vector<std::thread> ts;
+    ts.reserve(n - 1);
+    uint32_t step = (height + n - 1) / n;
+    for (uint32_t i = 1; i < n; ++i) {
+        uint32_t ys = i * step, ye = std::min(height, ys + step);
+        if (ys < ye) ts.emplace_back([&, ys, ye] { slice(ys, ye); });
     }
+    slice(0, std::min(height, step));
+    for (auto& t : ts) t.join();
 }
 
 // Promote 8-bit UYVY (shifted left by 2 to 10-bit) and encode as Blackmagic IP10 10:8

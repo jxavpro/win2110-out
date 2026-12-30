@@ -15,10 +15,52 @@
 
 namespace win2110 {
 
+struct AudioControl {
+    std::atomic<float> gain_linear {1.0f};
+    std::atomic<bool> muted {false};
+    // Lock-free channel routing map: output channel c reads input channel map[c] (-1 = silence)
+    std::atomic<int> map[64];
+
+    AudioControl() {
+        for (int i = 0; i < 64; ++i) map[i].store(i, std::memory_order_relaxed);
+    }
+
+    void set_gain_db(double db) {
+        if (db <= -59.5) gain_linear.store(0.0f, std::memory_order_relaxed);
+        else gain_linear.store(static_cast<float>(std::pow(10.0, std::clamp(db, -60.0, 12.0) / 20.0)), std::memory_order_relaxed);
+    }
+
+    void set_map_csv(const std::string& csv, int num_ch) {
+        // Accepts 0-based indices (e.g. "0,1,0,1" or "-1,0") matching IS-08; defaults remaining to identity
+        int idx = 0;
+        size_t pos = 0;
+        while (pos < csv.size() && idx < 64) {
+            size_t comma = csv.find(',', pos);
+            std::string tok = (comma == std::string::npos) ? csv.substr(pos) : csv.substr(pos, comma - pos);
+            try {
+                int v = std::stoi(tok);
+                if (v < -1 || v >= num_ch) v = -1;
+                map[idx].store(v, std::memory_order_relaxed);
+            } catch (...) {
+                map[idx].store(idx < num_ch ? idx : -1, std::memory_order_relaxed);
+            }
+            ++idx;
+            if (comma == std::string::npos) break;
+            pos = comma + 1;
+        }
+        for (; idx < 64; ++idx) {
+            map[idx].store(idx < num_ch ? idx : -1, std::memory_order_relaxed);
+        }
+    }
+};
+
 struct AudioStats {
     std::atomic<uint64_t> packets_sent {0};
     std::atomic<uint64_t> bytes_sent {0};
     std::atomic<uint64_t> send_errors {0};
+    std::atomic<float> peak_lin_max {0.0f};
+    std::atomic<float> peak_lin_l {0.0f};
+    std::atomic<float> peak_lin_r {0.0f};
 };
 
 // SPSC float ring buffer for interleaved PCM audio samples (supports up to 64ch Level C)
@@ -82,12 +124,14 @@ public:
                       AudioStats& stats,
                       AudioRingBuffer* ext_ring = nullptr,
                       PtpFollower* ptp = nullptr,
-                      std::atomic<uint32_t>* live_rtp_ts = nullptr)
-        : cfg_(cfg), sock_a_(sock_a), sock_b_(sock_b), stats_(stats), ext_ring_(ext_ring), ptp_(ptp), live_rtp_ts_(live_rtp_ts) {
+                      std::atomic<uint32_t>* live_rtp_ts = nullptr,
+                      AudioControl* ctrl = nullptr)
+        : cfg_(cfg), sock_a_(sock_a), sock_b_(sock_b), stats_(stats), ext_ring_(ext_ring), ptp_(ptp), live_rtp_ts_(live_rtp_ts), ctrl_(ctrl) {
         spp_ = cfg_.audio_samples_per_packet();
         payload_bytes_ = spp_ * cfg_.audio_channels * 3u;
         pkt_buf_.resize(12 + payload_bytes_);
         pcm_tmp_.resize(static_cast<size_t>(spp_) * cfg_.audio_channels, 0.0f);
+        pcm_out_.resize(static_cast<size_t>(spp_) * cfg_.audio_channels, 0.0f);
         QueryPerformanceFrequency(&qpc_freq_);
     }
 
@@ -144,16 +188,39 @@ public:
             pkt[6] = static_cast<uint8_t>((rtp_ts >> 8) & 0xFF);
             pkt[7] = static_cast<uint8_t>(rtp_ts & 0xFF);
 
+            // Apply live channel mapping (IS-08), master gain, and mute + track peak levels
+            const float gain = (ctrl_ && !ctrl_->muted.load(std::memory_order_relaxed))
+                ? ctrl_->gain_linear.load(std::memory_order_relaxed)
+                : (ctrl_ ? 0.0f : 1.0f);
+            const uint32_t nch = cfg_.audio_channels;
+            float pk_max = 0.0f, pk_l = 0.0f, pk_r = 0.0f;
+
             uint8_t* dst = pkt + 12;
-            const size_t total_samples = static_cast<size_t>(spp_) * cfg_.audio_channels;
-            for (size_t i = 0; i < total_samples; ++i) {
-                float v = std::clamp(pcm_tmp_[i], -1.0f, 1.0f);
-                int32_t s24 = static_cast<int32_t>(std::llround(static_cast<double>(v) * 8388607.0));
-                dst[0] = static_cast<uint8_t>((s24 >> 16) & 0xFF);
-                dst[1] = static_cast<uint8_t>((s24 >> 8) & 0xFF);
-                dst[2] = static_cast<uint8_t>(s24 & 0xFF);
-                dst += 3;
+            for (uint32_t s = 0; s < spp_; ++s) {
+                const float* in_frame = pcm_tmp_.data() + static_cast<size_t>(s) * nch;
+                for (uint32_t c = 0; c < nch; ++c) {
+                    int src_ch = ctrl_ ? ctrl_->map[c].load(std::memory_order_relaxed) : static_cast<int>(c);
+                    float v = (src_ch >= 0 && static_cast<uint32_t>(src_ch) < nch) ? (in_frame[src_ch] * gain) : 0.0f;
+                    v = std::clamp(v, -1.0f, 1.0f);
+                    float av = std::fabs(v);
+                    if (av > pk_max) pk_max = av;
+                    if (c == 0 && av > pk_l) pk_l = av;
+                    if (c == 1 && av > pk_r) pk_r = av;
+                    int32_t s24 = static_cast<int32_t>(std::llround(static_cast<double>(v) * 8388607.0));
+                    dst[0] = static_cast<uint8_t>((s24 >> 16) & 0xFF);
+                    dst[1] = static_cast<uint8_t>((s24 >> 8) & 0xFF);
+                    dst[2] = static_cast<uint8_t>(s24 & 0xFF);
+                    dst += 3;
+                }
             }
+            // Publish max peak seen since last telemetry read (CAS loop)
+            auto bump = [](std::atomic<float>& target, float val) {
+                float prev = target.load(std::memory_order_relaxed);
+                while (val > prev && !target.compare_exchange_weak(prev, val, std::memory_order_relaxed)) {}
+            };
+            bump(stats_.peak_lin_max, pk_max);
+            bump(stats_.peak_lin_l, pk_l);
+            bump(stats_.peak_lin_r, pk_r);
 
             const int64_t target_qpc = start.QuadPart + static_cast<int64_t>(pkt_index * ticks_per_pkt);
             LARGE_INTEGER now {};
@@ -218,11 +285,13 @@ private:
     AudioRingBuffer* ext_ring_;
     PtpFollower* ptp_;
     std::atomic<uint32_t>* live_rtp_ts_ = nullptr;
+    AudioControl* ctrl_ = nullptr;
 
     uint32_t spp_ = 48;
     uint32_t payload_bytes_ = 288;
     std::vector<uint8_t> pkt_buf_;
     std::vector<float> pcm_tmp_;
+    std::vector<float> pcm_out_;
     LARGE_INTEGER qpc_freq_ {};
 };
 

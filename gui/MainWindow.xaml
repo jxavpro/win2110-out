@@ -271,7 +271,7 @@
                                         <CheckBox x:Name="AudioEnabledCheck" Content="Enabled" IsChecked="True"
                                                   HorizontalAlignment="Right" Checked="Config_Changed" Unchecked="Config_Changed"/>
                                     </Grid>
-                                    <Grid>
+                                    <Grid Margin="0,0,0,8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="1.4*"/>
                                             <ColumnDefinition Width="10"/>
@@ -290,6 +290,52 @@
                                         <StackPanel Grid.Column="4">
                                             <TextBlock Text="PTIME / LEVEL" Style="{StaticResource LabelStyle}"/>
                                             <ComboBox x:Name="AudioPtimeCombo" SelectionChanged="Config_Changed"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- Live Audio Gain, Mute, Meter & Channel Mapping -->
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="64"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="GAIN" Style="{StaticResource LabelStyle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <Slider Grid.Column="1" x:Name="AudioGainSlider" Minimum="-60" Maximum="12" Value="0"
+                                                VerticalAlignment="Center" ValueChanged="AudioGain_Changed"/>
+                                        <TextBlock Grid.Column="2" x:Name="AudioGainLabel" Text="0.0 dB" FontFamily="Consolas" FontSize="11"
+                                                   HorizontalAlignment="Right" VerticalAlignment="Center" Margin="6,0,8,0"/>
+                                        <CheckBox Grid.Column="3" x:Name="AudioMuteCheck" Content="MUTE" FontWeight="Bold"
+                                                  VerticalAlignment="Center" Checked="AudioMute_Changed" Unchecked="AudioMute_Changed"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="96"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="PEAK" Style="{StaticResource LabelStyle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <ProgressBar Grid.Column="1" x:Name="AudioMeterBar" Height="8" Minimum="-60" Maximum="0" Value="-60"
+                                                     Background="#11141A" Foreground="#10B981" BorderThickness="0" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="2" x:Name="AudioPeakLabel" Text="-inf dBFS" FontFamily="Consolas" FontSize="11"
+                                                   Foreground="{StaticResource TextMuted}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                    </Grid>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="1.2*"/>
+                                            <ColumnDefinition Width="10"/>
+                                            <ColumnDefinition Width="1.4*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="CHANNEL MAP (IS-08)" Style="{StaticResource LabelStyle}"/>
+                                            <ComboBox x:Name="AudioMapPresetCombo" SelectionChanged="AudioMapPreset_Changed"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="CUSTOM MAP (1-BASED, 0=MUTE)" Style="{StaticResource LabelStyle}"/>
+                                            <TextBox x:Name="AudioMapCustomBox" Text="1,2" TextChanged="AudioMapCustom_Changed"/>
                                         </StackPanel>
                                     </Grid>
                                 </StackPanel>

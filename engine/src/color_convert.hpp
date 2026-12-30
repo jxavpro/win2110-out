@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <vector>
+#include <thread>
 
 namespace win2110 {
 
@@ -17,31 +18,44 @@ namespace win2110 {
 //   Cr = 512 + 4 * (0.4392 R - 0.3989 G - 0.0403 B)
 
 inline void bgra_to_uyvy8(const uint8_t* bgra, int src_stride, uint32_t width, uint32_t height, uint8_t* dst) {
-    for (uint32_t y = 0; y < height; ++y) {
-        const uint8_t* row = bgra + static_cast<size_t>(y) * src_stride;
-        uint8_t* out = dst + static_cast<size_t>(y) * (width * 2);
-        for (uint32_t x = 0; x < width; x += 2) {
-            int b0 = row[0], g0 = row[1], r0 = row[2];
-            int b1 = row[4], g1 = row[5], r1 = row[6];
-            row += 8;
+    auto slice = [&](uint32_t y0, uint32_t y1) {
+        for (uint32_t y = y0; y < y1; ++y) {
+            const uint8_t* row = bgra + static_cast<size_t>(y) * src_stride;
+            uint8_t* out = dst + static_cast<size_t>(y) * (width * 2);
+            for (uint32_t x = 0; x < width; x += 2) {
+                int b0 = row[0], g0 = row[1], r0 = row[2];
+                int b1 = row[4], g1 = row[5], r1 = row[6];
+                row += 8;
 
-            int y0 = 16 + ((187 * r0 + 629 * g0 + 63 * b0 + 512) >> 10);
-            int y1 = 16 + ((187 * r1 + 629 * g1 + 63 * b1 + 512) >> 10);
+                int y0v = 16 + ((187 * r0 + 629 * g0 + 63 * b0 + 512) >> 10);
+                int y1v = 16 + ((187 * r1 + 629 * g1 + 63 * b1 + 512) >> 10);
 
-            int rm = (r0 + r1 + 1) >> 1;
-            int gm = (g0 + g1 + 1) >> 1;
-            int bm = (b0 + b1 + 1) >> 1;
+                int rm = (r0 + r1 + 1) >> 1;
+                int gm = (g0 + g1 + 1) >> 1;
+                int bm = (b0 + b1 + 1) >> 1;
 
-            int cb = 128 + ((-103 * rm - 347 * gm + 450 * bm + 512) >> 10);
-            int cr = 128 + ((450 * rm - 409 * gm - 41 * bm + 512) >> 10);
+                int cb = 128 + ((-103 * rm - 347 * gm + 450 * bm + 512) >> 10);
+                int cr = 128 + ((450 * rm - 409 * gm - 41 * bm + 512) >> 10);
 
-            out[0] = static_cast<uint8_t>(std::clamp(cb, 16, 240));
-            out[1] = static_cast<uint8_t>(std::clamp(y0, 16, 235));
-            out[2] = static_cast<uint8_t>(std::clamp(cr, 16, 240));
-            out[3] = static_cast<uint8_t>(std::clamp(y1, 16, 235));
-            out += 4;
+                out[0] = static_cast<uint8_t>(std::clamp(cb, 16, 240));
+                out[1] = static_cast<uint8_t>(std::clamp(y0v, 16, 235));
+                out[2] = static_cast<uint8_t>(std::clamp(cr, 16, 240));
+                out[3] = static_cast<uint8_t>(std::clamp(y1v, 16, 235));
+                out += 4;
+            }
         }
+    };
+    const uint32_t n = (width * height >= 1280u * 720u) ? 4u : 1u;
+    if (n == 1u) { slice(0, height); return; }
+    std::vector<std::thread> ts;
+    ts.reserve(n - 1);
+    uint32_t step = (height + n - 1) / n;
+    for (uint32_t i = 1; i < n; ++i) {
+        uint32_t ys = i * step, ye = std::min(height, ys + step);
+        if (ys < ye) ts.emplace_back([&, ys, ye] { slice(ys, ye); });
     }
+    slice(0, std::min(height, step));
+    for (auto& t : ts) t.join();
 }
 
 // Packs 2 pixels into 5 bytes RFC 4175 / ST 2110-20 10-bit YCbCr-4:2:2 pgroup:
@@ -60,36 +74,47 @@ inline void pack_pgroup_10bit(uint16_t cb, uint16_t y0, uint16_t cr, uint16_t y1
 
 inline void bgra_to_ycbcr422_10(const uint8_t* bgra, int src_stride, uint32_t width, uint32_t height, uint8_t* dst) {
     const uint32_t dst_stride = (width / 2) * 5;
-    for (uint32_t y = 0; y < height; ++y) {
-        const uint8_t* row = bgra + static_cast<size_t>(y) * src_stride;
-        uint8_t* out = dst + static_cast<size_t>(y) * dst_stride;
-        for (uint32_t x = 0; x < width; x += 2) {
-            int b0 = row[0], g0 = row[1], r0 = row[2];
-            int b1 = row[4], g1 = row[5], r1 = row[6];
-            row += 8;
+    auto slice = [&](uint32_t y0, uint32_t y1) {
+        for (uint32_t y = y0; y < y1; ++y) {
+            const uint8_t* row = bgra + static_cast<size_t>(y) * src_stride;
+            uint8_t* out = dst + static_cast<size_t>(y) * dst_stride;
+            for (uint32_t x = 0; x < width; x += 2) {
+                int b0 = row[0], g0 = row[1], r0 = row[2];
+                int b1 = row[4], g1 = row[5], r1 = row[6];
+                row += 8;
 
-            // Scale Q10 coefficients * 4 => Q8 shift (right-shift 8)
-            int y0 = 64 + ((187 * r0 + 629 * g0 + 63 * b0 + 128) >> 8);
-            int y1 = 64 + ((187 * r1 + 629 * g1 + 63 * b1 + 128) >> 8);
+                int y0v = 64 + ((187 * r0 + 629 * g0 + 63 * b0 + 128) >> 8);
+                int y1v = 64 + ((187 * r1 + 629 * g1 + 63 * b1 + 128) >> 8);
 
-            int rm = r0 + r1;
-            int gm = g0 + g1;
-            int bm = b0 + b1;
+                int rm = r0 + r1;
+                int gm = g0 + g1;
+                int bm = b0 + b1;
 
-            // Divide by 2 via extra shift (>> 9 instead of >> 8)
-            int cb = 512 + ((-103 * rm - 347 * gm + 450 * bm + 256) >> 9);
-            int cr = 512 + ((450 * rm - 409 * gm - 41 * bm + 256) >> 9);
+                int cb = 512 + ((-103 * rm - 347 * gm + 450 * bm + 256) >> 9);
+                int cr = 512 + ((450 * rm - 409 * gm - 41 * bm + 256) >> 9);
 
-            pack_pgroup_10bit(
-                static_cast<uint16_t>(std::clamp(cb, 64, 960)),
-                static_cast<uint16_t>(std::clamp(y0, 64, 940)),
-                static_cast<uint16_t>(std::clamp(cr, 64, 960)),
-                static_cast<uint16_t>(std::clamp(y1, 64, 940)),
-                out
-            );
-            out += 5;
+                pack_pgroup_10bit(
+                    static_cast<uint16_t>(std::clamp(cb, 64, 960)),
+                    static_cast<uint16_t>(std::clamp(y0v, 64, 940)),
+                    static_cast<uint16_t>(std::clamp(cr, 64, 960)),
+                    static_cast<uint16_t>(std::clamp(y1v, 64, 940)),
+                    out
+                );
+                out += 5;
+            }
         }
+    };
+    const uint32_t n = (width * height >= 1280u * 720u) ? 4u : 1u;
+    if (n == 1u) { slice(0, height); return; }
+    std::vector<std::thread> ts;
+    ts.reserve(n - 1);
+    uint32_t step = (height + n - 1) / n;
+    for (uint32_t i = 1; i < n; ++i) {
+        uint32_t ys = i * step, ye = std::min(height, ys + step);
+        if (ys < ye) ts.emplace_back([&, ys, ye] { slice(ys, ye); });
     }
+    slice(0, std::min(height, step));
+    for (auto& t : ts) t.join();
 }
 
 // Promote 8-bit UYVY to 10-bit ST 2110-20 packed (shift left 2)
