@@ -40,6 +40,11 @@ enum class TrafficShapingType {
     Wide          // ST 2110-21 Type W  (2110TPW)
 };
 
+enum class VideoCodecType {
+    Raw,  // Uncompressed ST 2110-20 (raw/90000)
+    IP10  // Blackmagic IP10 10:8 (ST 2110-22, vnd.blackmagic-design.ip10/90000)
+};
+
 struct NicInfo {
     std::string name;
     std::string description;
@@ -128,6 +133,7 @@ struct Config {
     std::string colorimetry = "BT709"; // BT601-5, BT709, BT2020
     std::string tcs = "SDR";           // SDR, HLG, PQ
     uint32_t bit_depth = 10;           // 8 or 10 (YCbCr-4:2:2)
+    VideoCodecType codec = VideoCodecType::Raw;
     uint32_t max_payload = 1280;       // safe under 1500 MTU
     TrafficShapingType tp_mode = TrafficShapingType::Narrow;
     bool vblank_gap = true;            // ST 2110-21 gapped pacing
@@ -227,13 +233,15 @@ struct Config {
     }
 
     // Payload bytes per scanline (YCbCr 4:2:2)
+    // Note: Blackmagic IP10 10:8 compresses 10-bit samples -> 8-bit symbols (4 bytes per 2-pixel pgroup!)
     uint32_t line_bytes() const {
         uint32_t pgroups = width / 2;
-        return pgroups * (bit_depth == 10 ? 5u : 4u);
+        uint32_t pg_bytes = (codec == VideoCodecType::IP10) ? 4u : (bit_depth == 10 ? 5u : 4u);
+        return pgroups * pg_bytes;
     }
 
     uint32_t optimal_packet_payload() const {
-        const uint32_t pg_bytes = (bit_depth == 10) ? 5u : 4u;
+        const uint32_t pg_bytes = (codec == VideoCodecType::IP10) ? 4u : ((bit_depth == 10) ? 5u : 4u);
         const uint32_t lb = line_bytes();
         const uint32_t safe_max = std::min<uint32_t>(max_payload, 1420u);
         uint32_t pkts_per_line = (lb + safe_max - 1) / safe_max;
@@ -432,17 +440,32 @@ inline std::string generate_sdp(const Config& cfg,
         auto write_video_m = [&](const std::string& dst_ip, uint16_t port, const std::string& src_ip, const char* mid) {
             os << "m=video " << port << " RTP/AVP " << static_cast<int>(cfg.video_pt) << "\r\n";
             write_conn_and_filter(dst_ip, src_ip);
-            os << "a=rtpmap:" << static_cast<int>(cfg.video_pt) << " raw/90000\r\n";
-            os << "a=fmtp:" << static_cast<int>(cfg.video_pt)
-               << " sampling=YCbCr-4:2:2; width=" << cfg.width
-               << "; height=" << cfg.height
-               << "; exactframerate=" << cfg.exact_framerate_sdp()
-               << "; depth=" << cfg.bit_depth;
-            if (cfg.interlaced) os << "; interlace";
-            if (cfg.psf) os << "; segmented";
-            os << "; TCS=" << cfg.tcs
-               << "; colorimetry=" << cfg.colorimetry
-               << "; PM=2110GPM; SSN=ST2110-20:2017; TP=" << cfg.tp_sdp_string() << ";\r\n";
+            if (cfg.codec == VideoCodecType::IP10) {
+                // Exact Blackmagic IP10 v1.1 SDP (ST 2110-22:2022, ATEM example format)
+                os << "a=rtpmap:" << static_cast<int>(cfg.video_pt) << " vnd.blackmagic-design.ip10/90000\r\n";
+                os << "a=fmtp:" << static_cast<int>(cfg.video_pt)
+                   << " sampling=YCbCr-4:2:2; depth=10"
+                   << "; width=" << cfg.width
+                   << "; height=" << cfg.height
+                   << "; exactframerate=" << cfg.exact_framerate_sdp();
+                if (cfg.interlaced) os << "; interlace";
+                if (cfg.psf) os << "; segmented";
+                os << "; colorimetry=" << cfg.colorimetry
+                   << "; SSN=ST2110-22:2022; TP=" << cfg.tp_sdp_string()
+                   << "; scheme=10:8;\r\n";
+            } else {
+                os << "a=rtpmap:" << static_cast<int>(cfg.video_pt) << " raw/90000\r\n";
+                os << "a=fmtp:" << static_cast<int>(cfg.video_pt)
+                   << " sampling=YCbCr-4:2:2; width=" << cfg.width
+                   << "; height=" << cfg.height
+                   << "; exactframerate=" << cfg.exact_framerate_sdp()
+                   << "; depth=" << cfg.bit_depth;
+                if (cfg.interlaced) os << "; interlace";
+                if (cfg.psf) os << "; segmented";
+                os << "; TCS=" << cfg.tcs
+                   << "; colorimetry=" << cfg.colorimetry
+                   << "; PM=2110GPM; SSN=ST2110-20:2017; TP=" << cfg.tp_sdp_string() << ";\r\n";
+            }
             os << refclk << "\r\n";
             os << "a=mediaclk:direct=0\r\n";
             os << "a=mid:" << mid << "\r\n";

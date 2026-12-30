@@ -4,11 +4,12 @@ A software-based **SMPTE ST 2110 output device** for Windows targeting regular N
 
 ## Launch
 
-Double-click **`Launch_Win2110Out.bat`** (runs `gui\bin\Release\net10.0-windows-v4\Win2110Control.exe` with the bundled `win2110_out.exe`). Default format is **`10-bit 1080p59.94`**.
+Double-click **`Launch_Win2110Out.bat`** (runs `gui\bin\Release\net10.0-windows-v5\Win2110Control.exe` with the bundled `win2110_out.exe`). Default format is **`10-bit 1080p59.94`**.
 
 ## Standards & Features
 
-- **GPU Compute Shader (D3D11 / HLSL)**: Bilinear scaling + BT.709 / BT.601 narrow-range RGB → YCbCr 4:2:2 conversion + direct 8-bit `UYVY` / 10-bit RFC 4175 packing on the GPU (supports BGRA, `R10G10B10A2`, and HDR `R16G16B16A16_FLOAT` desktops; cuts staging readback by 38–50%). Automatically falls back to GDI `BitBlt` / CPU conversion when DXGI is unavailable (e.g., hybrid GPU, RDP, or VM).
+- **GPU Compute Shader (D3D11 / HLSL)**: Bilinear scaling + BT.709 / BT.601 narrow-range RGB → YCbCr 4:2:2 conversion + direct 8-bit `UYVY` / 10-bit RFC 4175 / **Blackmagic IP10 10:8** packing on the GPU (supports BGRA, `R10G10B10A2`, and HDR `R16G16B16A16_FLOAT` desktops; cuts staging readback by 38–50%). Automatically falls back to GDI `BitBlt` / CPU conversion when DXGI is unavailable (e.g., hybrid GPU, RDP, or VM).
+- **Blackmagic IP10 10:8 (ST 2110-22)**: Software CPU + GPU HLSL (`CSIP10`) implementation of the official **Blackmagic IP10 v1.1 (June 2024)** specification (ACBR 10:8 compression, 129 context tables, row-synchronized reset at `0x200`, 4 bytes/pgroup matching 8-bit ST 2110-20 `UYVY`, **20% lower bitrate**: e.g. `1080p59.94` drops from `~2.62 Gbps` to `~2.09 Gbps`). Emits `a=rtpmap:<pt> vnd.blackmagic-design.ip10/90000` and `SSN=ST2110-22:2022; scheme=10:8;` in SDP and `video/vnd.blackmagic-design.ip10` in NMOS flows.
 - **Multi-Threaded Video TX (`--tx-threads <1..8>`)**: Splits each frame's rows into contiguous slices across parallel non-blocking UDP sockets with deterministic pre-assigned RTP sequence numbers (`~3.7×` higher `1080p59.94 10-bit` throughput on USB 5GbE). Use `1 (Sequential)` for strict sequential receivers like FFmpeg.
 - **Tear-Free Triple Buffering & High-Res Audio Timer**: Mutex-guarded triple buffering prevents producer/TX overwrite tearing; Windows `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` keeps `0.125 ms` audio pacing cool.
 
@@ -32,7 +33,7 @@ Double-click **`Launch_Win2110Out.bat`** (runs `gui\bin\Release\net10.0-windows-
 
 ## Hardware / Proprietary Caveats on a Regular Windows NIC
 
-- **Blackmagic IP10 codec**: Proprietary Blackmagic format requiring DeckLink IP hardware/licensed SDK; it is shown disabled in the Codec selector rather than faked.
+- **Blackmagic IP10 interoperability**: Implemented directly from the **Blackmagic IP10 v1.1 (June 2024)** reference C spec (verified bit-exact on the Fibonacci test vector and exhaustive `129×1024` table/sample sweep). Note the spec PDF prose mentions `vnd.blackmagicdesign.ip10` while its ATEM 1 SDP example uses `vnd.blackmagic-design.ip10` (currently emitted); hardware interop against a physical Blackmagic 2110 IP Converter / ATEM receiver has not yet been tested.
 - **Timing & PTP accuracy**: Software QPC pacing & software PTP timestamping on a regular Windows NIC provide ~tens-to-hundreds of microseconds jitter / sub-ms offset — not hardware nanosecond PTP lock or strict hardware `VRX`/`Cinst` shaping.
 - **NIC bandwidth**: `2160p59.94/60` 10-bit uncompressed requires **~10–12 Gbps** (25 GbE NIC); `1080p59.94` 10-bit needs **~2.6 Gbps** (5/10 GbE); `1080p25` / `720p50` 8-bit fits on **1 GbE**.
 - **NMOS mDNS firewall**: Allow `Win2110Control.exe` on **UDP 5353** (mDNS), **TCP 8081** (NMOS HTTP), and **UDP 319/320** (PTP) in Windows Firewall on Private networks.

@@ -29,7 +29,7 @@ class St2110VideoSender {
 public:
     St2110VideoSender(const Config& cfg, RtpSocket& sock_a, RtpSocket* sock_b, VideoStats& stats)
         : cfg_(cfg), sock_a_(sock_a), sock_b_(sock_b), stats_(stats) {
-        pg_bytes_ = (cfg_.bit_depth == 10) ? 5u : 4u;
+        pg_bytes_ = (cfg_.codec == VideoCodecType::IP10) ? 4u : ((cfg_.bit_depth == 10) ? 5u : 4u);
         line_bytes_ = cfg_.line_bytes();
         pkt_payload_ = cfg_.optimal_packet_payload();
         pg_per_line_ = cfg_.width / 2;

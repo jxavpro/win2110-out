@@ -550,7 +550,9 @@ public class NmosNodeService : IAsyncDisposable
                 id = Ids.VideoSourceId,
                 version = _verVSource,
                 label = $"{_snapshot.NodeLabel} Video Source",
-                description = "ST 2110-20 Uncompressed Video Source",
+                description = _snapshot.IsIp10
+                    ? "ST 2110-22 Blackmagic IP10 10:8 Video Source"
+                    : "ST 2110-20 Uncompressed Video Source",
                 tags = new Dictionary<string, string[]> { ["urn:x-nmos:tag:grouphint/v1.0"] = [$"{_snapshot.NodeLabel}:video"] },
                 format = "urn:x-nmos:format:video",
                 caps = new { },
@@ -616,10 +618,12 @@ public class NmosNodeService : IAsyncDisposable
                 id = Ids.VideoFlowId,
                 version = _verVFlow,
                 label = $"{_snapshot.NodeLabel} Video Flow",
-                description = $"{_snapshot.Width}x{_snapshot.Height} YCbCr-4:2:2 {_snapshot.Depth}-bit",
+                description = _snapshot.IsIp10
+                    ? $"{_snapshot.Width}x{_snapshot.Height} YCbCr-4:2:2 10-bit (Blackmagic IP10 10:8)"
+                    : $"{_snapshot.Width}x{_snapshot.Height} YCbCr-4:2:2 {_snapshot.Depth}-bit",
                 tags = new { },
                 format = "urn:x-nmos:format:video",
-                media_type = "video/raw",
+                media_type = _snapshot.IsIp10 ? "video/vnd.blackmagic-design.ip10" : "video/raw",
                 source_id = Ids.VideoSourceId,
                 device_id = Ids.DeviceId,
                 parents = Array.Empty<string>(),
@@ -710,7 +714,9 @@ public class NmosNodeService : IAsyncDisposable
                 id = Ids.VideoSenderId,
                 version = _verVSender,
                 label = $"{_snapshot.NodeLabel} Video",
-                description = "ST 2110-20 Video RTP Sender",
+                description = _snapshot.IsIp10
+                    ? "ST 2110-22 Blackmagic IP10 10:8 RTP Sender"
+                    : "ST 2110-20 Video RTP Sender",
                 tags = new Dictionary<string, string[]> { ["urn:x-nmos:tag:grouphint/v1.0"] = [$"{_snapshot.NodeLabel}:video"] },
                 flow_id = Ids.VideoFlowId,
                 device_id = Ids.DeviceId,

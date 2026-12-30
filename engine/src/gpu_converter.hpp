@@ -24,11 +24,16 @@ public:
               uint32_t out_height,
               uint32_t bit_depth,
               bool bt601,
-              std::string& err_out) {
+              std::string& err_out,
+              bool ip10 = false) {
         release();
         if (!device || !context) { err_out = "Null D3D11 device/context"; return false; }
-        if ((out_width % 8) != 0) {
-            err_out = "GPU compute requires width divisible by 8 (using CPU path)";
+        if (!ip10 && bit_depth == 10 && (out_width % 8) != 0) {
+            err_out = "GPU compute 10-bit raw requires width divisible by 8 (using CPU path)";
+            return false;
+        }
+        if ((out_width % 2) != 0) {
+            err_out = "GPU compute requires even width";
             return false;
         }
 
@@ -36,10 +41,11 @@ public:
         context_ = context;
         out_w_ = out_width;
         out_h_ = out_height;
-        bit_depth_ = bit_depth;
+        bit_depth_ = ip10 ? 10 : bit_depth;
+        ip10_ = ip10;
         bt601_ = bt601;
 
-        line_bytes_ = (out_w_ / 2u) * (bit_depth_ == 10 ? 5u : 4u);
+        line_bytes_ = (out_w_ / 2u) * ((bit_depth_ == 10 && !ip10_) ? 5u : 4u);
         total_bytes_ = static_cast<size_t>(line_bytes_) * out_h_;
 
         // Bilinear sampler for crisp GPU scaling
@@ -212,9 +218,88 @@ void CS10(uint3 dtid : SV_DispatchThreadID) {
         gOutput.Store(baseOff + w * 4u, val);
     }
 }
+
+// Blackmagic IP10 v1.1 (10:8) helpers — exact reference math
+int ip10NextTable(int sample) {
+    if (sample < 64) return 0;
+    if (sample >= 960) return 128;
+    return (sample - 64 + 3) / 7;
+}
+
+int ip10Decode(int table, uint cw) {
+    int idx = (int)(cw & 0x7Fu);
+    if ((cw & 0x80u) != 0u) {
+        if (idx < table) return idx * 7 + 3;
+        return idx * 7 + 131; // 3 + 128
+    }
+    return table * 7 + idx;
+}
+
+uint ip10Encode(int table, int sample, out int decoded) {
+    sample = clamp(sample, 0, 1023);
+    int losslessLow = table * 7;
+    int losslessHigh = losslessLow + 128;
+    uint cw;
+    if (sample >= losslessLow && sample < losslessHigh) {
+        cw = (uint)(sample - losslessLow);
+    } else if (sample < losslessLow) {
+        cw = 0x80u | (uint)(sample / 7);
+    } else {
+        cw = 0x80u | (uint)((sample - losslessHigh) / 7 + table);
+    }
+    decoded = ip10Decode(table, cw);
+    return cw;
+}
+
+// Blackmagic IP10 10:8 (ST 2110-22): 1 thread = 1 full scanline (row-synchronized)
+// Resets Cb, Y0, Cr, Y1 context tables to 64 (prev sample = 0x200) at start of every row.
+// Output wire layout matches 8-bit ST 2110-20 UYVY: [Cb, Y0, Cr, Y1] (4 bytes/pgroup).
+[numthreads(1, 16, 1)]
+void CSIP10(uint3 dtid : SV_DispatchThreadID) {
+    uint y = dtid.y;
+    if (y >= gOutH) return;
+
+    float invW = 1.0 / (float)gOutW;
+    float v = ((float)y + 0.5) / (float)gOutH;
+    uint pgCount = gOutW >> 1;
+
+    int tblCb = 64;
+    int tblY0 = 64;
+    int tblCr = 64;
+    int tblY1 = 64;
+
+    uint rowBase = y * gLineBytes;
+    for (uint pgX = 0u; pgX < pgCount; ++pgX) {
+        float3 c0 = readRgb(float2(((float)(pgX * 2u) + 0.5) * invW, v));
+        float3 c1 = readRgb(float2(((float)(pgX * 2u + 1u) + 0.5) * invW, v));
+
+        float y0, cb0, cr0, y1, cb1, cr1;
+        rgbToYCbCr(c0, y0, cb0, cr0);
+        rgbToYCbCr(c1, y1, cb1, cr1);
+
+        int iy0 = (int)clamp(round(y0 * 4.0), 64.0, 940.0);
+        int iy1 = (int)clamp(round(y1 * 4.0), 64.0, 940.0);
+        int icb = (int)clamp(round(0.5 * (cb0 + cb1) * 4.0), 64.0, 960.0);
+        int icr = (int)clamp(round(0.5 * (cr0 + cr1) * 4.0), 64.0, 960.0);
+
+        int decCb, decY0, decCr, decY1;
+        uint cwCb = ip10Encode(tblCb, icb, decCb);
+        uint cwY0 = ip10Encode(tblY0, iy0, decY0);
+        uint cwCr = ip10Encode(tblCr, icr, decCr);
+        uint cwY1 = ip10Encode(tblY1, iy1, decY1);
+
+        tblCb = ip10NextTable(decCb);
+        tblY0 = ip10NextTable(decY0);
+        tblCr = ip10NextTable(decCr);
+        tblY1 = ip10NextTable(decY1);
+
+        uint word = cwCb | (cwY0 << 8) | (cwCr << 16) | (cwY1 << 24);
+        gOutput.Store(rowBase + pgX * 4u, word);
+    }
+}
 )";
 
-        const char* entry = (bit_depth_ == 10) ? "CS10" : "CS8";
+        const char* entry = ip10_ ? "CSIP10" : ((bit_depth_ == 10) ? "CS10" : "CS8");
         Microsoft::WRL::ComPtr<ID3DBlob> blob, err_blob;
         HRESULT hr = D3DCompile(hlsl, std::strlen(hlsl), "win2110_yuv.hlsl",
                                 nullptr, nullptr, entry, "cs_5_0",
@@ -275,9 +360,11 @@ void CS10(uint3 dtid : SV_DispatchThreadID) {
         context_->CSSetConstantBuffers(0, 1, cbs);
         context_->CSSetUnorderedAccessViews(0, 1, uavs, nullptr);
 
-        UINT gx = (bit_depth_ == 10)
-            ? ((out_w_ / 8u) + 7u) / 8u
-            : ((out_w_ / 2u) + 15u) / 16u;
+        UINT gx = ip10_
+            ? 1u
+            : ((bit_depth_ == 10)
+                ? ((out_w_ / 8u) + 7u) / 8u
+                : ((out_w_ / 2u) + 15u) / 16u);
         UINT gy = (out_h_ + 15u) / 16u;
         context_->Dispatch(gx, gy, 1);
 
@@ -317,6 +404,7 @@ private:
     uint32_t out_w_ = 0;
     uint32_t out_h_ = 0;
     uint32_t bit_depth_ = 10;
+    bool ip10_ = false;
     bool bt601_ = false;
     uint32_t line_bytes_ = 0;
     size_t total_bytes_ = 0;

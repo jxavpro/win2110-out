@@ -18,6 +18,7 @@
 #include "config.hpp"
 #include "rtp_socket.hpp"
 #include "color_convert.hpp"
+#include "ip10_codec.hpp"
 #include "st2110_ptp.hpp"
 #include "st2110_video.hpp"
 #include "st2110_audio.hpp"
@@ -58,6 +59,7 @@ static void print_usage() {
         << "  --colorimetry <val>         BT601-5 | BT709 | BT2020\n"
         << "  --tcs <val>                 SDR | HLG | PQ\n"
         << "  --depth <8|10>              Bit depth for YCbCr-4:2:2 (default: 10)\n"
+        << "  --codec <raw|ip10>          Video codec: raw (ST 2110-20) | ip10 (Blackmagic IP10 10:8, ST 2110-22)\n"
         << "  --tp-mode <N|NL|W>          ST 2110-21 sender type (default: N)\n"
         << "  --tx-threads <1..8>         Parallel video TX worker threads (default: 1)\n"
         << "  --max-payload <bytes>       Max RTP payload bytes (default: 1280, max 1420)\n"
@@ -164,6 +166,13 @@ static bool parse_args(int argc, char** argv, Config& cfg, std::string& err) {
             cfg.bit_depth = parse_u32_auto(v);
             if (cfg.bit_depth != 8 && cfg.bit_depth != 10) { err = "--depth must be 8 or 10"; return false; }
         }
+        else if (a == "--codec") {
+            const char* v = need("--codec"); if (!v) return false;
+            std::string s = v;
+            if (iequals_str(s, "raw") || iequals_str(s, "st2110-20")) cfg.codec = VideoCodecType::Raw;
+            else if (iequals_str(s, "ip10") || iequals_str(s, "bmip10")) cfg.codec = VideoCodecType::IP10;
+            else { err = "Invalid --codec (raw|ip10)"; return false; }
+        }
         else if (a == "--tp-mode") {
             const char* v = need("--tp-mode"); if (!v) return false;
             std::string s = v;
@@ -246,6 +255,10 @@ static bool parse_args(int argc, char** argv, Config& cfg, std::string& err) {
     if (cfg.audio_channels < 1 || cfg.audio_channels > 64) {
         err = "--audio-channels must be between 1 and 64";
         return false;
+    }
+    // Blackmagic IP10 10:8 compresses 10-bit YCbCr 4:2:2 samples into 8-bit symbols
+    if (cfg.codec == VideoCodecType::IP10) {
+        cfg.bit_depth = 10;
     }
     // Enforce ST 2110-30 packet payload sanity for Level C (64ch requires 0.125ms)
     if (cfg.audio_channels > 8 && cfg.audio_ptime_ms >= 0.5) {
@@ -424,7 +437,9 @@ int main(int argc, char** argv) {
             std::cout << "Format:   " << cfg.width << "x" << cfg.height
                       << (cfg.psf ? " PsF" : (cfg.interlaced ? " i" : " p"))
                       << " @ " << cfg.exact_framerate_sdp()
-                      << " | YCbCr-4:2:2 " << cfg.bit_depth << "-bit | " << cfg.colorimetry
+                      << " | YCbCr-4:2:2 " << cfg.bit_depth << "-bit"
+                      << (cfg.codec == VideoCodecType::IP10 ? " [Blackmagic IP10 10:8]" : "")
+                      << " | " << cfg.colorimetry
                       << " | TP=" << cfg.tp_sdp_string() << "\n"
                       << "Video A:  " << cfg.video_dest_ip << ":" << cfg.video_port
                       << " (PT=" << static_cast<int>(cfg.video_pt) << ", est "
@@ -454,6 +469,7 @@ int main(int argc, char** argv) {
                   << "\",\"srcIpB\":\"" << json_escape(resolved_src_ip_b)
                   << "\",\"sdpPath\":\"" << json_escape(cfg.sdp_path)
                   << "\",\"audioOnly\":" << (cfg.audio_only ? "true" : "false")
+                  << ",\"codec\":\"" << (cfg.codec == VideoCodecType::IP10 ? "ip10" : "raw") << "\""
                   << ",\"st2022_7\":" << (cfg.st2022_7_enabled ? "true" : "false")
                   << ",\"estVideoMbps\":" << cfg.estimated_video_mbps()
                   << ",\"estAudioMbps\":" << cfg.estimated_audio_mbps() << "}\n" << std::flush;
@@ -552,7 +568,8 @@ int main(int argc, char** argv) {
                     }
                     std::string gpu_info;
                     bool bt601 = (cfg.colorimetry == "BT601-5");
-                    if (screen_src->init_gpu_converter(cfg.width, cfg.height, cfg.bit_depth, bt601, gpu_info)) {
+                    bool is_ip10 = (cfg.codec == VideoCodecType::IP10);
+                    if (screen_src->init_gpu_converter(cfg.width, cfg.height, cfg.bit_depth, bt601, gpu_info, is_ip10)) {
                         std::cerr << "GPU converter: " << gpu_info << "\n";
                     } else if (!gpu_info.empty()) {
                         std::cerr << "GPU converter fallback: " << gpu_info << "\n";
@@ -585,22 +602,29 @@ int main(int argc, char** argv) {
                     uint8_t* dst = packed_bufs[write_idx].data();
                     bool produced = false;
 
+                    const bool bt601 = (cfg.colorimetry == "BT601-5");
+                    const bool is_ip10 = (cfg.codec == VideoCodecType::IP10);
+                    auto encode_bgra = [&](const uint8_t* src, int stride) {
+                        if (is_ip10) ip10::encode_bgra_to_ip10(src, stride, cfg.width, cfg.height, bt601, dst);
+                        else if (cfg.bit_depth == 8) bgra_to_uyvy8(src, stride, cfg.width, cfg.height, dst);
+                        else bgra_to_ycbcr422_10(src, stride, cfg.width, cfg.height, dst);
+                    };
+
                     if (cfg.video_source == VideoSourceType::Pipe && pipe_src) {
                         bool has_data = false;
                         const uint8_t* raw = pipe_src->latest_frame(has_data);
                         if (has_data) {
                             if (pipe_src->pixel_format() == PipePixelFormat::UYVY) {
-                                if (cfg.bit_depth == 8) std::memcpy(dst, raw, frame_bytes);
+                                if (is_ip10) ip10::encode_uyvy8_to_ip10(raw, cfg.width, cfg.height, dst);
+                                else if (cfg.bit_depth == 8) std::memcpy(dst, raw, frame_bytes);
                                 else uyvy8_to_ycbcr422_10(raw, cfg.width, cfg.height, dst);
                             } else {
-                                if (cfg.bit_depth == 8) bgra_to_uyvy8(raw, static_cast<int>(cfg.width * 4), cfg.width, cfg.height, dst);
-                                else bgra_to_ycbcr422_10(raw, static_cast<int>(cfg.width * 4), cfg.width, cfg.height, dst);
+                                encode_bgra(raw, static_cast<int>(cfg.width * 4));
                             }
                             produced = true;
                         } else if (pattern_src) {
                             const uint8_t* bgra = pattern_src->render(p_idx);
-                            if (cfg.bit_depth == 8) bgra_to_uyvy8(bgra, static_cast<int>(cfg.width * 4), cfg.width, cfg.height, dst);
-                            else bgra_to_ycbcr422_10(bgra, static_cast<int>(cfg.width * 4), cfg.width, cfg.height, dst);
+                            encode_bgra(bgra, static_cast<int>(cfg.width * 4));
                             produced = true;
                         }
                     } else if (screen_src) {
@@ -624,8 +648,7 @@ int main(int argc, char** argv) {
                                         conv_src = scaled_bgra.data();
                                         conv_stride = static_cast<int>(cfg.width * 4);
                                     }
-                                    if (cfg.bit_depth == 8) bgra_to_uyvy8(conv_src, conv_stride, cfg.width, cfg.height, dst);
-                                    else bgra_to_ycbcr422_10(conv_src, conv_stride, cfg.width, cfg.height, dst);
+                                    encode_bgra(conv_src, conv_stride);
                                     produced = true;
                                 }
                             }
@@ -643,15 +666,13 @@ int main(int argc, char** argv) {
                                     conv_src = scaled_bgra.data();
                                     conv_stride = static_cast<int>(cfg.width * 4);
                                 }
-                                if (cfg.bit_depth == 8) bgra_to_uyvy8(conv_src, conv_stride, cfg.width, cfg.height, dst);
-                                else bgra_to_ycbcr422_10(conv_src, conv_stride, cfg.width, cfg.height, dst);
+                                encode_bgra(conv_src, conv_stride);
                                 produced = true;
                             }
                         }
                     } else if (pattern_src) {
                         const uint8_t* bgra = pattern_src->render(p_idx);
-                        if (cfg.bit_depth == 8) bgra_to_uyvy8(bgra, static_cast<int>(cfg.width * 4), cfg.width, cfg.height, dst);
-                        else bgra_to_ycbcr422_10(bgra, static_cast<int>(cfg.width * 4), cfg.width, cfg.height, dst);
+                        encode_bgra(bgra, static_cast<int>(cfg.width * 4));
                         produced = true;
                     }
 

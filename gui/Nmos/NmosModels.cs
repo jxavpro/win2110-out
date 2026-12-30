@@ -139,6 +139,7 @@ public class NmosStreamSnapshot
     public string Tcs { get; set; } = "SDR";
     public string TpMode { get; set; } = "2110TPN"; // 2110TPN, 2110TPNL, 2110TPW
     public int Depth { get; set; } = 8;
+    public bool IsIp10 { get; set; } = false;
     public string VideoDestIp { get; set; } = "239.20.0.10";
     public int VideoPort { get; set; } = 5004;
     public string VideoDestIpB { get; set; } = "239.20.1.10";
@@ -221,9 +222,17 @@ public class NmosStreamSnapshot
         {
             sb.Append($"m=video {port} RTP/AVP {VideoPt}\r\n");
             AppendConn(sb, dst, src);
-            sb.Append($"a=rtpmap:{VideoPt} raw/90000\r\n");
             string scanFlags = (Interlaced ? "; interlace" : "") + (Psf ? "; segmented" : "");
-            sb.Append($"a=fmtp:{VideoPt} sampling=YCbCr-4:2:2; width={Width}; height={Height}; exactframerate={ExactFramerateSdp()}; depth={Depth}{scanFlags}; TCS={Tcs}; colorimetry={Colorimetry}; PM=2110GPM; SSN=ST2110-20:2017; TP={TpMode};\r\n");
+            if (IsIp10)
+            {
+                sb.Append($"a=rtpmap:{VideoPt} vnd.blackmagic-design.ip10/90000\r\n");
+                sb.Append($"a=fmtp:{VideoPt} sampling=YCbCr-4:2:2; depth=10; width={Width}; height={Height}; exactframerate={ExactFramerateSdp()}{scanFlags}; colorimetry={Colorimetry}; SSN=ST2110-22:2022; TP={TpMode}; scheme=10:8;\r\n");
+            }
+            else
+            {
+                sb.Append($"a=rtpmap:{VideoPt} raw/90000\r\n");
+                sb.Append($"a=fmtp:{VideoPt} sampling=YCbCr-4:2:2; width={Width}; height={Height}; exactframerate={ExactFramerateSdp()}; depth={Depth}{scanFlags}; TCS={Tcs}; colorimetry={Colorimetry}; PM=2110GPM; SSN=ST2110-20:2017; TP={TpMode};\r\n");
+            }
             sb.Append($"{RefClkLine()}\r\n");
             sb.Append("a=mediaclk:direct=0\r\n");
             sb.Append($"a=mid:{mid}\r\n");

@@ -155,9 +155,8 @@ public partial class MainWindow : Window
             new ComboBoxItem { Content = "Uncompressed (ST 2110-20)" },
             new ComboBoxItem
             {
-                Content = "Blackmagic IP10 (HW/SDK required)",
-                IsEnabled = false,
-                ToolTip = "Blackmagic IP10 is proprietary and requires Blackmagic hardware/licensed SDK; not available in software."
+                Content = "Blackmagic IP10 (10:8, ST 2110-22)",
+                ToolTip = "Blackmagic IP10 v1.1 10:8 compression (ST 2110-22:2022, 20% lower bitrate, row-synchronized)."
             }
         };
         CodecCombo.SelectedIndex = 0;
@@ -328,6 +327,14 @@ public partial class MainWindow : Window
     private void Config_Changed(object sender, EventArgs e)
     {
         if (_initializing) return;
+        bool isIp10 = CodecCombo.SelectedIndex == 1;
+        if (isIp10 && DepthCombo.SelectedIndex != 0)
+        {
+            _initializing = true;
+            DepthCombo.SelectedIndex = 0; // IP10 10:8 always compresses 10-bit input
+            _initializing = false;
+        }
+        DepthCombo.IsEnabled = !isIp10;
         UpdatePreviewAndBudget();
     }
 
@@ -376,7 +383,8 @@ public partial class MainWindow : Window
             Colorimetry = preset.Colorimetry,
             Tcs = TcsCombo.SelectedItem as string ?? "SDR",
             TpMode = tp,
-            Depth = DepthCombo.SelectedIndex == 0 ? 10 : 8,
+            Depth = (CodecCombo.SelectedIndex == 1 || DepthCombo.SelectedIndex == 0) ? 10 : 8,
+            IsIp10 = CodecCombo.SelectedIndex == 1,
             VideoDestIp = VideoIpBox.Text.Trim(),
             VideoPort = vPort,
             VideoDestIpB = VideoIpBBox.Text.Trim(),
@@ -413,7 +421,7 @@ public partial class MainWindow : Window
         double vMbps = 0.0;
         if (!snap.AudioOnly)
         {
-            int pgBytes = snap.Depth == 10 ? 5 : 4;
+            int pgBytes = (!snap.IsIp10 && snap.Depth == 10) ? 5 : 4;
             double lineBytes = (preset.Width / 2.0) * pgBytes;
             double pktPayload = Math.Min(1280.0, lineBytes);
             double pktsPerLine = Math.Ceiling(lineBytes / pktPayload);
@@ -490,6 +498,7 @@ public partial class MainWindow : Window
         {
             $"--standard {preset.StandardName}",
             $"--depth {snap.Depth}",
+            $"--codec {(snap.IsIp10 ? "ip10" : "raw")}",
             $"--tcs {snap.Tcs}",
             $"--tp-mode {tpFlag}",
             $"--tx-threads {txThreads}",

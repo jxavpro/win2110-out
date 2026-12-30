@@ -211,15 +211,16 @@ public:
     bool is_gpu_convert_ready() const { return gpu_conv_.is_ready() && !use_gdi_; }
     uint64_t frame_seq() const { return frame_seq_; }
 
-    // Configure D3D11 compute shader for GPU bilinear scale + YCbCr 4:2:2 8/10-bit packing
-    bool init_gpu_converter(uint32_t out_w, uint32_t out_h, uint32_t bit_depth, bool bt601, std::string& info_out) {
+    // Configure D3D11 compute shader for GPU bilinear scale + YCbCr 4:2:2 8/10-bit or IP10 10:8 packing
+    bool init_gpu_converter(uint32_t out_w, uint32_t out_h, uint32_t bit_depth, bool bt601, std::string& info_out, bool ip10 = false) {
         if (use_gdi_ || !device_ || !context_) {
             info_out = "GDI mode active (CPU conversion)";
             return false;
         }
-        if (gpu_conv_.init(device_.Get(), context_.Get(), out_w, out_h, bit_depth, bt601, info_out)) {
+        if (gpu_conv_.init(device_.Get(), context_.Get(), out_w, out_h, bit_depth, bt601, info_out, ip10)) {
             info_out = "GPU compute shader active (" + std::to_string(out_w) + "x" + std::to_string(out_h) +
-                       " " + std::to_string(bit_depth) + "-bit " + (bt601 ? "BT.601" : "BT.709") + ")";
+                       (ip10 ? " Blackmagic IP10 10:8 " : (" " + std::to_string(bit_depth) + "-bit ")) +
+                       (bt601 ? "BT.601" : "BT.709") + ")";
             return true;
         }
         return false;
