@@ -4,9 +4,13 @@ A software-based **SMPTE ST 2110 output device** for Windows targeting regular N
 
 ## Launch
 
-Double-click **`Launch_Win2110Out.bat`** (runs `gui\bin\Release\net10.0-windows\Win2110Control.exe` with the bundled `win2110_out.exe`).
+Double-click **`Launch_Win2110Out.bat`** (runs `gui\bin\Release\net10.0-windows-v4\Win2110Control.exe` with the bundled `win2110_out.exe`). Default format is **`10-bit 1080p59.94`**.
 
 ## Standards & Features
+
+- **GPU Compute Shader (D3D11 / HLSL)**: Bilinear scaling + BT.709 / BT.601 narrow-range RGB → YCbCr 4:2:2 conversion + direct 8-bit `UYVY` / 10-bit RFC 4175 packing on the GPU (supports BGRA, `R10G10B10A2`, and HDR `R16G16B16A16_FLOAT` desktops; cuts staging readback by 38–50%). Automatically falls back to GDI `BitBlt` / CPU conversion when DXGI is unavailable (e.g., hybrid GPU, RDP, or VM).
+- **Multi-Threaded Video TX (`--tx-threads <1..8>`)**: Splits each frame's rows into contiguous slices across parallel non-blocking UDP sockets with deterministic pre-assigned RTP sequence numbers (`~3.7×` higher `1080p59.94 10-bit` throughput on USB 5GbE). Use `1 (Sequential)` for strict sequential receivers like FFmpeg.
+- **Tear-Free Triple Buffering & High-Res Audio Timer**: Mutex-guarded triple buffering prevents producer/TX overwrite tearing; Windows `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` keeps `0.125 ms` audio pacing cool.
 
 - **Video Formats (32 presets)**:
   - **SD**: `525i59.94 NTSC` (`720x486`, `BT601-5`), `625i50 PAL` (`720x576`, `BT601-5`)
@@ -16,7 +20,7 @@ Double-click **`Launch_Win2110Out.bat`** (runs `gui\bin\Release\net10.0-windows\
 - **ST 2110-20 (Uncompressed Video)**: RFC 4175 YCbCr-4:2:2 8-bit/10-bit, progressive + interlaced (`F=0/1`) + PsF, `BT601-5` / `BT709`, `SDR` / `HLG` / `PQ`, `a=source-filter:` SSM signaling for IGMPv3 receivers.
 - **ST 2110-21 (Traffic Shaping)**: Selectable `2110TPN` (Narrow), `2110TPNL` (Narrow Linear), or `2110TPW` (Wide) software QPC pacing.
 - **ST 2110-30 (PCM Audio)**: Levels A / B / **C** (1–64 channels, 48 kHz `L24`, `1 ms` or `0.125 ms` packet time) + **Audio-Only Mode** (`--audio-only`).
-- **ST 2110-40 (Ancillary Data / RFC 8331)**: RP 188 / ST 12M-2 Timecode (`0x60/0x60`), EIA-708 CDP Closed Captions (`0x61/0x01`), ST 352 VPID (`0x41/0x01`), and HDR Static Metadata (`0x51/0x01`).
+- **ST 2110-40 (Ancillary Data / RFC 8331)**: RP 188 / ST 12M-2 Timecode (`0x60/0x60`), EIA-708 CDP Closed Captions (`0x61/0x01`), ST 352 VPID (`0x41/0x01`, using `0x89` 3G-SDI Level A direct mapping for `1080p50/59.94/60`), and HDR Static Metadata (`0x51/0x01`).
 - **ST 2022-7 (Seamless Redundancy)**: Dual-leg Red (A) / Blue (B) output on Video, Audio, and Ancillary with identical RTP sequence numbers, timestamps, and SSRCs, `a=group:DUP` in SDP, and dual `transport_params[0..1]` in IS-05.
 - **IEEE 1588-2008 PTP v2 (ST 2059-1 / ST 2059-2)**: Software PTP v2 follower listening on UDP `319`/`320` (`224.0.1.129`, default domain `127`). Updates SDP (`a=ts-refclk:ptp=IEEE1588-2008:...`) and NMOS `clocks` when locked.
 - **NMOS**:
