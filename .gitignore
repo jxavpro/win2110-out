@@ -1,0 +1,16 @@
+# Build artifacts
+engine/build/
+gui/bin/
+gui/obj/
+*.obj
+*.exe
+*.dll
+*.pdb
+
+# Runtime / machine-specific files
+nmos_ids.json
+*.sdp
+*.log
+*.user
+*.suo
+.vs/
