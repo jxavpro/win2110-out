@@ -127,6 +127,7 @@ public class NmosStreamSnapshot
 
     public bool AudioOnly { get; set; } = false;
     public bool St2022_7 { get; set; } = false;
+    public bool IpmxEnabled { get; set; } = false;
 
     // Video (ST 2110-20 / 2110-21)
     public int Width { get; set; } = 1280;
@@ -235,6 +236,7 @@ public class NmosStreamSnapshot
             }
             sb.Append($"{RefClkLine()}\r\n");
             sb.Append("a=mediaclk:direct=0\r\n");
+            if (IpmxEnabled) sb.Append($"a=rtcp:{port + 1}\r\n");
             sb.Append($"a=mid:{mid}\r\n");
         }
 
@@ -271,6 +273,7 @@ public class NmosStreamSnapshot
             }
             sb.Append($"{RefClkLine()}\r\n");
             sb.Append("a=mediaclk:direct=0\r\n");
+            if (IpmxEnabled) sb.Append($"a=rtcp:{port + 1}\r\n");
             sb.Append($"a=mid:{mid}\r\n");
         }
 
@@ -303,6 +306,7 @@ public class NmosStreamSnapshot
             sb.Append($"a=fmtp:{AncPt} {dids}SSN=ST2110-40:2018\r\n");
             sb.Append($"{RefClkLine()}\r\n");
             sb.Append("a=mediaclk:direct=0\r\n");
+            if (IpmxEnabled) sb.Append($"a=rtcp:{port + 1}\r\n");
             sb.Append($"a=mid:{mid}\r\n");
         }
 

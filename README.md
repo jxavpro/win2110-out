@@ -4,7 +4,7 @@ A software-based **SMPTE ST 2110 output device** for Windows targeting regular N
 
 ## Launch
 
-Double-click **`Launch_Win2110Out.bat`** (runs `gui\bin\Release\net10.0-windows-v5\Win2110Control.exe` with the bundled `win2110_out.exe`). Default format is **`10-bit 1080p59.94`**.
+Double-click **`Launch_Win2110Out.bat`** (runs `gui\bin\Release\net10.0-windows-v6\Win2110Control.exe` with the bundled `win2110_out.exe`). Default format is **`10-bit 1080p59.94`**.
 
 ## Standards & Features
 
@@ -28,8 +28,13 @@ Double-click **`Launch_Win2110Out.bat`** (runs `gui\bin\Release\net10.0-windows-
   - **IS-04 v1.3.2** (+ `v1.2` fallback) Node API & Registration Client with heartbeats and clean DELETE
   - **mDNS / DNS-SD**: Advertises `_nmos-node._tcp.local.` (for peer-to-peer auto-discovery) and discovers `_nmos-register._tcp.local.` with proper NIC multicast binding, QU unicast-response bit, and TXT `api_ver`/`api_proto`/`pri` parsing
   - **IS-05 v1.1.2** Connection API with single-essence SDPs & dual-leg ST 2022-7 `PATCH /staged`
+  - **IS-08 v1.0** Audio Channel Mapping API (`/x-nmos/channelmapping/v1.0/`, `urn:x-nmos:control:cm-ctrl/v1.0`)
   - **BCP-002-01** Natural Grouping (`urn:x-nmos:tag:grouphint/v1.0`)
   - Auto-start enabled on launch (configurable in the NMOS tab)
+- **IPMX Mode (`--ipmx`, VSF TR-10)**:
+  - **RTCP Sender Reports + SDES CNAME (RFC 3550)** at 5 Hz on `RTP port + 1` (Leg A & ST 2022-7 Leg B) for non-PTP asynchronous receiver clock recovery
+  - Emits `a=rtcp:<port+1>` in SDP for video, audio, and ancillary streams
+  - Note: JPEG XS (`VSF TR-10-11` / `BCP-006-01`), HDCP (`PEP/HKEP`), HDMI InfoFrames, `IS-09`/`IS-10`/`IS-11`, and `BCP-005-01` EDID mapping are **not** included — use Uncompressed ST 2110-20 with IPMX Mode enabled.
 
 ## Hardware / Proprietary Caveats on a Regular Windows NIC
 

@@ -81,8 +81,9 @@ public:
                       RtpSocket* sock_b,
                       AudioStats& stats,
                       AudioRingBuffer* ext_ring = nullptr,
-                      PtpFollower* ptp = nullptr)
-        : cfg_(cfg), sock_a_(sock_a), sock_b_(sock_b), stats_(stats), ext_ring_(ext_ring), ptp_(ptp) {
+                      PtpFollower* ptp = nullptr,
+                      std::atomic<uint32_t>* live_rtp_ts = nullptr)
+        : cfg_(cfg), sock_a_(sock_a), sock_b_(sock_b), stats_(stats), ext_ring_(ext_ring), ptp_(ptp), live_rtp_ts_(live_rtp_ts) {
         spp_ = cfg_.audio_samples_per_packet();
         payload_bytes_ = spp_ * cfg_.audio_channels * 3u;
         pkt_buf_.resize(12 + payload_bytes_);
@@ -196,6 +197,7 @@ public:
 
             ++seq;
             rtp_ts += spp_;
+            if (live_rtp_ts_) live_rtp_ts_->store(rtp_ts, std::memory_order_relaxed);
             sample_index += spp_;
             ++pkt_index;
 
@@ -215,6 +217,7 @@ private:
     AudioStats& stats_;
     AudioRingBuffer* ext_ring_;
     PtpFollower* ptp_;
+    std::atomic<uint32_t>* live_rtp_ts_ = nullptr;
 
     uint32_t spp_ = 48;
     uint32_t payload_bytes_ = 288;

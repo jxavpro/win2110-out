@@ -39,6 +39,7 @@ public class NmosNodeService : IAsyncDisposable
     private NmosConnectionState _audioActive = new();
     private NmosConnectionState _ancStaged = new();
     private NmosConnectionState _ancActive = new();
+    private Dictionary<string, (string? Input, int ChannelIndex)> _is08Map = new();
 
     private string _verNode = TaiClock.NowVersion();
     private string _verDevice = TaiClock.NowVersion();
@@ -105,6 +106,17 @@ public class NmosNodeService : IAsyncDisposable
             _ancStaged.MasterEnable = ancOn;
             _ancStaged.TransportParams = [.. _ancActive.TransportParams.Select(p => p.Clone())];
 
+            // Keep IS-08 audio channel map aligned with AudioChannels
+            var newMap = new Dictionary<string, (string? Input, int ChannelIndex)>();
+            for (int ch = 0; ch < snap.AudioChannels; ch++)
+            {
+                string key = ch.ToString();
+                newMap[key] = _is08Map.TryGetValue(key, out var existing) && existing.ChannelIndex < snap.AudioChannels
+                    ? existing
+                    : ("in0", ch);
+            }
+            _is08Map = newMap;
+
             BumpAllVersions();
         }
 
@@ -164,10 +176,11 @@ public class NmosNodeService : IAsyncDisposable
             }
         });
 
-        // Root & Version Discovery (IS-04 v1.3.2 & v1.2 compatible, IS-05 v1.1.2)
-        app.MapGet("/x-nmos", () => Results.Json(new[] { "node/", "connection/" }));
+        // Root & Version Discovery (IS-04 v1.3.2 & v1.2, IS-05 v1.1.2, IS-08 v1.0)
+        app.MapGet("/x-nmos", () => Results.Json(new[] { "node/", "connection/", "channelmapping/" }));
         app.MapGet("/x-nmos/node", () => Results.Json(new[] { "v1.2/", "v1.3/" }));
         app.MapGet("/x-nmos/connection", () => Results.Json(new[] { "v1.0/", "v1.1/" }));
+        app.MapGet("/x-nmos/channelmapping", () => Results.Json(new[] { "v1.0/" }));
 
         void MapNodeVersion(string verPrefix)
         {
@@ -382,6 +395,114 @@ public class NmosNodeService : IAsyncDisposable
         MapConnVersion("/x-nmos/connection/v1.1");
         MapConnVersion("/x-nmos/connection/v1.0");
 
+        // IS-08 v1.0 Audio Channel Mapping API (IPMX / VSF TR-10-8 compatible)
+        app.MapGet("/x-nmos/channelmapping/v1.0", () => Results.Json(new[] { "io/", "inputs/", "outputs/", "map/" }));
+
+        object BuildIs08Input()
+        {
+            lock (_lock)
+            {
+                var channels = Enumerable.Range(0, _snapshot.AudioChannels)
+                    .Select(i => new { label = $"Ch{i + 1}" }).ToArray();
+                return new
+                {
+                    properties = new { name = "in0", description = "Win2110 Audio Input Bus" },
+                    parent = new { type = "source", id = Ids.AudioSourceId },
+                    channels,
+                    caps = new { reordering = true, block_size = 1 }
+                };
+            }
+        }
+
+        object BuildIs08Output()
+        {
+            lock (_lock)
+            {
+                var channels = Enumerable.Range(0, _snapshot.AudioChannels)
+                    .Select(i => new { label = $"Ch{i + 1}" }).ToArray();
+                return new
+                {
+                    properties = new { name = "out0", description = "ST 2110-30 Audio Output" },
+                    sourceid = Ids.AudioSourceId,
+                    channels,
+                    caps = new { routable_inputs = new[] { "in0" } }
+                };
+            }
+        }
+
+        object BuildIs08ActiveMap()
+        {
+            lock (_lock)
+            {
+                var outMap = new Dictionary<string, object>();
+                for (int i = 0; i < _snapshot.AudioChannels; i++)
+                {
+                    string key = i.ToString();
+                    var entry = _is08Map.TryGetValue(key, out var e) ? e : (Input: (string?)"in0", ChannelIndex: i);
+                    outMap[key] = new { input = entry.Input, channel_index = entry.ChannelIndex };
+                }
+                return new
+                {
+                    activation = new { mode = (string?)null, requested_time = (string?)null, activation_time = TaiClock.NowVersion() },
+                    map = new Dictionary<string, object> { ["out0"] = outMap }
+                };
+            }
+        }
+
+        app.MapGet("/x-nmos/channelmapping/v1.0/io", () => Results.Json(new
+        {
+            inputs = new Dictionary<string, object> { ["in0"] = BuildIs08Input() },
+            outputs = new Dictionary<string, object> { ["out0"] = BuildIs08Output() }
+        }));
+        app.MapGet("/x-nmos/channelmapping/v1.0/inputs", () => Results.Json(new[] { "in0/" }));
+        app.MapGet("/x-nmos/channelmapping/v1.0/inputs/{id}", (string id) =>
+            string.Equals(id, "in0", StringComparison.OrdinalIgnoreCase)
+                ? Results.Json(BuildIs08Input())
+                : Results.NotFound(new { code = 404, error = "Input not found" }));
+        app.MapGet("/x-nmos/channelmapping/v1.0/outputs", () => Results.Json(new[] { "out0/" }));
+        app.MapGet("/x-nmos/channelmapping/v1.0/outputs/{id}", (string id) =>
+            string.Equals(id, "out0", StringComparison.OrdinalIgnoreCase)
+                ? Results.Json(BuildIs08Output())
+                : Results.NotFound(new { code = 404, error = "Output not found" }));
+        app.MapGet("/x-nmos/channelmapping/v1.0/map", () => Results.Json(new[] { "active/", "activations/" }));
+        app.MapGet("/x-nmos/channelmapping/v1.0/map/active", () => Results.Json(BuildIs08ActiveMap()));
+        app.MapGet("/x-nmos/channelmapping/v1.0/map/activations", () => Results.Json(new { }));
+        app.MapPost("/x-nmos/channelmapping/v1.0/map/activations", async (HttpContext ctx) =>
+        {
+            JsonObject? req;
+            try { req = await JsonSerializer.DeserializeAsync<JsonObject>(ctx.Request.Body); }
+            catch { return Results.BadRequest(new { code = 400, error = "Invalid JSON payload" }); }
+            if (req == null) return Results.BadRequest(new { code = 400, error = "Empty JSON payload" });
+
+            lock (_lock)
+            {
+                if (req.TryGetPropertyValue("action", out var actionNode) && actionNode is JsonObject actionObj &&
+                    actionObj.TryGetPropertyValue("out0", out var outNode) && outNode is JsonObject outMap)
+                {
+                    foreach (var kv in outMap)
+                    {
+                        if (!int.TryParse(kv.Key, out int dstCh) || dstCh < 0 || dstCh >= _snapshot.AudioChannels) continue;
+                        if (kv.Value is not JsonObject entry) continue;
+                        string? inp = entry.TryGetPropertyValue("input", out var inNode) && inNode != null
+                            ? inNode.GetValue<string>()
+                            : null;
+                        int srcCh = entry.TryGetPropertyValue("channel_index", out var ciNode) && ciNode != null
+                            ? ciNode.GetValue<int>()
+                            : dstCh;
+                        _is08Map[kv.Key] = (inp, Math.Clamp(srcCh, 0, _snapshot.AudioChannels - 1));
+                    }
+                }
+            }
+            string actId = Guid.NewGuid().ToString();
+            OnLog?.Invoke($"IS-08 channel map updated (activation {actId})");
+            return Results.Json(new
+            {
+                activation_id = actId,
+                activation = new { mode = "activate_immediate", activation_time = TaiClock.NowVersion() },
+                action = req["action"]
+            });
+        });
+
         await app.StartAsync();
         _app = app;
         ListeningPort = port;
@@ -498,7 +619,9 @@ public class NmosNodeService : IAsyncDisposable
                 id = Ids.NodeId,
                 version = _verNode,
                 label = _snapshot.NodeLabel,
-                description = "Win2110 Out — Software SMPTE ST 2110 Output Device",
+                description = _snapshot.IpmxEnabled
+                    ? "Win2110 Out — SMPTE ST 2110 / IPMX (VSF TR-10) Software Output"
+                    : "Win2110 Out — Software SMPTE ST 2110 Output Device",
                 tags = new { },
                 href = $"http://{host}:{port}/",
                 hostname = Environment.MachineName,
@@ -535,7 +658,8 @@ public class NmosNodeService : IAsyncDisposable
                 receivers = Array.Empty<string>(),
                 controls = new[]
                 {
-                    new { href = $"http://{host}:{port}/x-nmos/connection/v1.1/", type = "urn:x-nmos:control:sr-ctrl/v1.1" }
+                    new { href = $"http://{host}:{port}/x-nmos/connection/v1.1/", type = "urn:x-nmos:control:sr-ctrl/v1.1" },
+                    new { href = $"http://{host}:{port}/x-nmos/channelmapping/v1.0/", type = "urn:x-nmos:control:cm-ctrl/v1.0" }
                 }
             };
         }

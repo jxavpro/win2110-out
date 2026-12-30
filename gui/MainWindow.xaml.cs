@@ -374,6 +374,7 @@ public partial class MainWindow : Window
             Ttl = ttl,
             AudioOnly = AudioOnlyCheck.IsChecked == true,
             St2022_7 = St2022_7Check.IsChecked == true,
+            IpmxEnabled = IpmxEnabledCheck.IsChecked == true,
             Width = preset.Width,
             Height = preset.Height,
             FpsNum = preset.FpsNum,
@@ -555,6 +556,8 @@ public partial class MainWindow : Window
         if (PtpEnabledCheck.IsChecked == true) args.Add($"--ptp-domain {snap.PtpDomain}");
         else args.Add("--no-ptp");
 
+        if (snap.IpmxEnabled) args.Add("--ipmx");
+
         if (LoopbackCheck.IsChecked != true) args.Add("--no-loop");
         if (DscpCheck.IsChecked != true) args.Add("--no-dscp");
         if (VblankCheck.IsChecked != true) args.Add("--no-vblank-gap");
@@ -687,6 +690,15 @@ public partial class MainWindow : Window
                 PtpStatusDetail.Text = locked
                     ? $"LOCKED  GM={gm}  dom={dom}  offset={offUs} µs"
                     : $"Free-run (waiting for GM on 224.0.1.129:319/320, dom={dom})";
+
+                if (root.TryGetProperty("rtcpPkts", out var rtcpProp))
+                {
+                    ulong rtcpPkts = rtcpProp.GetUInt64();
+                    bool ipmxOn = root.TryGetProperty("ipmx", out var ipProp) && ipProp.GetBoolean();
+                    IpmxStatusDetail.Text = ipmxOn
+                        ? $"RTCP SR Active  ·  {rtcpPkts:N0} SR+SDES packets sent (port+1, 5 Hz)"
+                        : "RTCP SR: Disabled (port + 1 when enabled)";
+                }
             }
             else if (ev == "started")
             {

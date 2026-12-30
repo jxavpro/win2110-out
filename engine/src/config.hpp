@@ -181,6 +181,10 @@ struct Config {
     bool ptp_enabled = true;
     uint8_t ptp_domain = 127; // ST 2059-2 default domain
 
+    // IPMX (VSF TR-10): RTCP Sender Reports on RTP port + 1, non-PTP timing recovery, a=rtcp:<port+1>
+    bool ipmx_enabled = false;
+    uint32_t rtcp_interval_ms = 200;
+
     // Network options
     int ttl = 64;
     bool multicast_loop = true;
@@ -468,6 +472,9 @@ inline std::string generate_sdp(const Config& cfg,
             }
             os << refclk << "\r\n";
             os << "a=mediaclk:direct=0\r\n";
+            if (cfg.ipmx_enabled) {
+                os << "a=rtcp:" << (port + 1) << "\r\n";
+            }
             os << "a=mid:" << mid << "\r\n";
         };
 
@@ -493,6 +500,9 @@ inline std::string generate_sdp(const Config& cfg,
             }
             os << refclk << "\r\n";
             os << "a=mediaclk:direct=0\r\n";
+            if (cfg.ipmx_enabled) {
+                os << "a=rtcp:" << (port + 1) << "\r\n";
+            }
             os << "a=mid:" << mid << "\r\n";
         };
 
@@ -516,6 +526,9 @@ inline std::string generate_sdp(const Config& cfg,
             os << "a=fmtp:" << static_cast<int>(cfg.anc_pt) << " " << dids << "SSN=ST2110-40:2018\r\n";
             os << refclk << "\r\n";
             os << "a=mediaclk:direct=0\r\n";
+            if (cfg.ipmx_enabled) {
+                os << "a=rtcp:" << (port + 1) << "\r\n";
+            }
             os << "a=mid:" << mid << "\r\n";
         };
 

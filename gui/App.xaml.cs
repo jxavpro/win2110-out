@@ -40,6 +40,7 @@ public partial class App : Application
                 Depth = 10,
                 TpMode = "2110TPN",
                 St2022_7 = true,
+                IpmxEnabled = true,
                 AncEnabled = true,
                 AudioEnabled = true,
                 AudioChannels = 64,
@@ -70,10 +71,18 @@ public partial class App : Application
 
             string self = await http.GetStringAsync("/x-nmos/node/v1.3/self");
             string senders = await http.GetStringAsync("/x-nmos/node/v1.3/senders");
+            string devices = await http.GetStringAsync("/x-nmos/node/v1.3/devices");
             string vsdp = await http.GetStringAsync($"/x-nmos/connection/v1.1/single/senders/{ids.VideoSenderId}/transportfile");
             string asdp = await http.GetStringAsync($"/x-nmos/connection/v1.1/single/senders/{ids.AudioSenderId}/transportfile");
             string ancsdp = await http.GetStringAsync($"/x-nmos/connection/v1.1/single/senders/{ids.AncSenderId}/transportfile");
             string active = await http.GetStringAsync($"/x-nmos/connection/v1.1/single/senders/{ids.VideoSenderId}/active");
+            string cmIo = await http.GetStringAsync("/x-nmos/channelmapping/v1.0/io");
+            string cmActResp = await (await http.PostAsync(
+                "/x-nmos/channelmapping/v1.0/map/activations",
+                new StringContent("{\"activation\":{\"mode\":\"activate_immediate\"},\"action\":{\"out0\":{\"0\":{\"input\":\"in0\",\"channel_index\":1}}}}",
+                    Encoding.UTF8, "application/json")
+            )).Content.ReadAsStringAsync();
+            string cmActive = await http.GetStringAsync("/x-nmos/channelmapping/v1.0/map/active");
 
             // Test dual-leg ST 2022-7 IS-05 PATCH
             string patchJson = JsonSerializer.Serialize(new
@@ -100,7 +109,10 @@ public partial class App : Application
                 $"ASDP_LEVELC_64CH={asdp.Contains("L24/48000/64") && asdp.Contains("ptime:0.125")}\n" +
                 $"ANCSDP_ST2110_40={ancsdp.Contains("smpte291/90000") && ancsdp.Contains("DID_SDID={0x60,0x60}") && ancsdp.Contains("a=group:DUP ANC_A ANC_B")}\n" +
                 $"ACTIVE_DUAL_LEG={active.Contains("239.20.0.10") && active.Contains("239.20.1.10")}\n" +
-                $"PATCH_2022_7_OK={gotPatch != null && gotPatch.DestinationIp == "239.20.0.99" && gotPatch.DestinationIpB == "239.20.1.99" && gotPatch.DestinationPortB == 5022}";
+                $"PATCH_2022_7_OK={gotPatch != null && gotPatch.DestinationIp == "239.20.0.99" && gotPatch.DestinationIpB == "239.20.1.99" && gotPatch.DestinationPortB == 5022}\n" +
+                $"IPMX_RTCP_SDP={vsdp.Contains("a=rtcp:5005") && asdp.Contains("a=rtcp:5007") && ancsdp.Contains("a=rtcp:5009")}\n" +
+                $"IS08_CM_CTRL={devices.Contains("urn:x-nmos:control:cm-ctrl/v1.0") && cmIo.Contains("\"in0\"") && cmIo.Contains("\"out0\"")}\n" +
+                $"IS08_REMAP_OK={cmActResp.Contains("activate_immediate") && cmActive.Contains("\"channel_index\":1")}";
 
             File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "nmos_smoke.txt"), report);
             Console.WriteLine(report);

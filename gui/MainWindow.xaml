@@ -407,69 +407,84 @@
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- Left: ST 2022-7 -->
-                    <Border Grid.Column="0" Style="{StaticResource CardBorder}" VerticalAlignment="Top">
-                        <StackPanel>
-                            <Grid Margin="0,0,0,10">
-                                <TextBlock Text="ST 2022-7 SEAMLESS REDUNDANCY (LEG B / BLUE)" FontWeight="Bold" FontSize="12"/>
-                                <CheckBox x:Name="St2022_7Check" Content="Enabled" HorizontalAlignment="Right" Checked="Config_Changed" Unchecked="Config_Changed"/>
-                            </Grid>
+                    <!-- Left: ST 2022-7 + IPMX -->
+                    <StackPanel Grid.Column="0">
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <TextBlock Text="ST 2022-7 SEAMLESS REDUNDANCY (LEG B / BLUE)" FontWeight="Bold" FontSize="12"/>
+                                    <CheckBox x:Name="St2022_7Check" Content="Enabled" HorizontalAlignment="Right" Checked="Config_Changed" Unchecked="Config_Changed"/>
+                                </Grid>
 
-                            <TextBlock Text="SECONDARY NIC (LEG B)" Style="{StaticResource LabelStyle}"/>
-                            <ComboBox x:Name="NicBCombo" SelectionChanged="Config_Changed" Margin="0,0,0,10"/>
+                                <TextBlock Text="SECONDARY NIC (LEG B)" Style="{StaticResource LabelStyle}"/>
+                                <ComboBox x:Name="NicBCombo" SelectionChanged="Config_Changed" Margin="0,0,0,10"/>
 
-                            <Grid Margin="0,0,0,8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="1.6*"/>
-                                    <ColumnDefinition Width="10"/>
-                                    <ColumnDefinition Width="0.8*"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0">
-                                    <TextBlock Text="VIDEO B DEST IP" Style="{StaticResource LabelStyle}"/>
-                                    <TextBox x:Name="VideoIpBBox" Text="239.20.1.10" TextChanged="Config_Changed"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="2">
-                                    <TextBlock Text="PORT B" Style="{StaticResource LabelStyle}"/>
-                                    <TextBox x:Name="VideoPortBBox" Text="5004" TextChanged="Config_Changed"/>
-                                </StackPanel>
-                            </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.6*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="0.8*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="VIDEO B DEST IP" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="VideoIpBBox" Text="239.20.1.10" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="PORT B" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="VideoPortBBox" Text="5004" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                </Grid>
 
-                            <Grid Margin="0,0,0,8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="1.6*"/>
-                                    <ColumnDefinition Width="10"/>
-                                    <ColumnDefinition Width="0.8*"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0">
-                                    <TextBlock Text="AUDIO B DEST IP" Style="{StaticResource LabelStyle}"/>
-                                    <TextBox x:Name="AudioIpBBox" Text="239.30.1.10" TextChanged="Config_Changed"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="2">
-                                    <TextBlock Text="PORT B" Style="{StaticResource LabelStyle}"/>
-                                    <TextBox x:Name="AudioPortBBox" Text="5006" TextChanged="Config_Changed"/>
-                                </StackPanel>
-                            </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.6*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="0.8*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="AUDIO B DEST IP" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="AudioIpBBox" Text="239.30.1.10" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="PORT B" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="AudioPortBBox" Text="5006" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                </Grid>
 
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="1.6*"/>
-                                    <ColumnDefinition Width="10"/>
-                                    <ColumnDefinition Width="0.8*"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0">
-                                    <TextBlock Text="ANC B DEST IP" Style="{StaticResource LabelStyle}"/>
-                                    <TextBox x:Name="AncIpBBox" Text="239.40.1.10" TextChanged="Config_Changed"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="2">
-                                    <TextBlock Text="PORT B" Style="{StaticResource LabelStyle}"/>
-                                    <TextBox x:Name="AncPortBBox" Text="5008" TextChanged="Config_Changed"/>
-                                </StackPanel>
-                            </Grid>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.6*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="0.8*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="ANC B DEST IP" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="AncIpBBox" Text="239.40.1.10" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="PORT B" Style="{StaticResource LabelStyle}"/>
+                                        <TextBox x:Name="AncPortBBox" Text="5008" TextChanged="Config_Changed"/>
+                                    </StackPanel>
+                                </Grid>
 
-                            <TextBlock Text="Duplicates identical RTP sequence numbers, timestamps, and SSRCs onto both legs with SDP a=group:DUP and IS-05 dual transport_params[0..1]."
-                                       FontSize="11" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap"/>
-                        </StackPanel>
-                    </Border>
+                                <TextBlock Text="Duplicates identical RTP sequence numbers, timestamps, and SSRCs onto both legs with SDP a=group:DUP and IS-05 dual transport_params[0..1]."
+                                           FontSize="11" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorder}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <TextBlock Text="IPMX MODE (VSF TR-10 / RTCP SR / IS-08)" FontWeight="Bold" FontSize="12"/>
+                                    <CheckBox x:Name="IpmxEnabledCheck" Content="Enabled" HorizontalAlignment="Right" Checked="Config_Changed" Unchecked="Config_Changed"/>
+                                </Grid>
+                                <TextBlock x:Name="IpmxStatusDetail" Text="RTCP SR: Disabled (port + 1 when enabled)"
+                                           FontFamily="Consolas" FontSize="11" Foreground="{StaticResource TextMuted}" Margin="0,0,0,6"/>
+                                <TextBlock Text="Enables RFC 3550 RTCP Sender Reports + SDES CNAME (5 Hz on RTP port+1, both ST 2022-7 legs), SDP a=rtcp:, and async non-PTP receiver clock recovery. NMOS IS-08 v1.0 channel mapping is always exposed."
+                                           FontSize="11" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
 
                     <!-- Right: ST 2110-40 ANC + PTP v2 -->
                     <StackPanel Grid.Column="2">
@@ -539,8 +554,8 @@
                 </Grid>
             </TabItem>
 
-            <!-- TAB 3: NMOS (IS-04 v1.3.2 / IS-05 v1.1.2 / BCP-002-01) -->
-            <TabItem Header="NMOS (IS-04 / IS-05 / BCP-002-01)">
+            <!-- TAB 3: NMOS (IS-04 v1.3.2 / IS-05 v1.1.2 / IS-08 v1.0 / BCP-002-01) -->
+            <TabItem Header="NMOS (IS-04 / IS-05 / IS-08)">
                 <Grid Margin="0,10,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="1.1*"/>

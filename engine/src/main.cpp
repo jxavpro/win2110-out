@@ -20,6 +20,7 @@
 #include "color_convert.hpp"
 #include "ip10_codec.hpp"
 #include "st2110_ptp.hpp"
+#include "rtcp_sender.hpp"
 #include "st2110_video.hpp"
 #include "st2110_audio.hpp"
 #include "st2110_anc.hpp"
@@ -97,6 +98,8 @@ static void print_usage() {
         << "PTP v2 (IEEE 1588-2008 / ST 2059-1/2):\n"
         << "  --ptp-domain <0..127>       PTP domain number (default: 127)\n"
         << "  --no-ptp                    Disable software PTP follower\n\n"
+        << "IPMX (VSF TR-10):\n"
+        << "  --ipmx                      Enable IPMX mode (RTCP SR+SDES on RTP port+1 for non-PTP timing recovery)\n\n"
         << "Primary Network & Control:\n"
         << "  --local-ip <ip>             Primary NIC IP\n"
         << "  --video-ip <ip>             Primary video dest IP (default: 239.20.0.10)\n"
@@ -149,6 +152,7 @@ static bool parse_args(int argc, char** argv, Config& cfg, std::string& err) {
         else if (a == "--no-anc-hdr") cfg.anc_hdr_meta = false;
         else if (a == "--st2022-7") cfg.st2022_7_enabled = true;
         else if (a == "--no-ptp") cfg.ptp_enabled = false;
+        else if (a == "--ipmx") cfg.ipmx_enabled = true;
         else if (a == "--standard") {
             const char* v = need("--standard"); if (!v) return false;
             if (!cfg.apply_standard(v)) { err = std::string("Unknown --standard: ") + v; return false; }
@@ -463,6 +467,7 @@ int main(int argc, char** argv) {
                       << " (ST 2110-40 smpte291, PT=" << static_cast<int>(cfg.anc_pt) << ")\n";
         }
         std::cout << "PTP v2:   " << (cfg.ptp_enabled ? ("enabled (domain " + std::to_string(cfg.ptp_domain) + ")") : "disabled") << "\n"
+                  << "IPMX:     " << (cfg.ipmx_enabled ? "enabled (RTCP SR @ 5 Hz on port+1)" : "disabled") << "\n"
                   << "SDP file: " << cfg.sdp_path << "\nPress Ctrl+C to stop.\n\n";
     } else {
         std::cout << "{\"event\":\"started\",\"srcIp\":\"" << json_escape(resolved_src_ip)
@@ -470,6 +475,7 @@ int main(int argc, char** argv) {
                   << "\",\"sdpPath\":\"" << json_escape(cfg.sdp_path)
                   << "\",\"audioOnly\":" << (cfg.audio_only ? "true" : "false")
                   << ",\"codec\":\"" << (cfg.codec == VideoCodecType::IP10 ? "ip10" : "raw") << "\""
+                  << ",\"ipmx\":" << (cfg.ipmx_enabled ? "true" : "false")
                   << ",\"st2022_7\":" << (cfg.st2022_7_enabled ? "true" : "false")
                   << ",\"estVideoMbps\":" << cfg.estimated_video_mbps()
                   << ",\"estAudioMbps\":" << cfg.estimated_audio_mbps() << "}\n" << std::flush;
@@ -493,6 +499,9 @@ int main(int argc, char** argv) {
     VideoStats vstats;
     AudioStats astats;
     AncStats anc_stats;
+    std::atomic<uint32_t> live_video_rtp_ts {0};
+    std::atomic<uint32_t> live_audio_rtp_ts {0};
+    std::atomic<uint64_t> rtcp_pkts_sent {0};
 
     // Audio pipeline
     std::unique_ptr<AudioRingBuffer> audio_ring;
@@ -514,7 +523,7 @@ int main(int argc, char** argv) {
         audio_thread = std::thread([&] {
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
             St2110AudioSender asender(cfg, audio_sock_a, cfg.st2022_7_enabled ? &audio_sock_b : nullptr,
-                                      astats, audio_ring.get(), ptp.get());
+                                      astats, audio_ring.get(), ptp.get(), &live_audio_rtp_ts);
             asender.run(g_stop);
         });
     }
@@ -759,6 +768,7 @@ int main(int argc, char** argv) {
                 const uint32_t rtp_ts = rtp_ts_epoch_base + static_cast<uint32_t>(
                     (frame_index * 90000ULL * cfg.fps_den) / cfg.fps_num
                 );
+                live_video_rtp_ts.store(rtp_ts, std::memory_order_relaxed);
 
                 // Send ST 2110-40 ancillary packet right at frame start (and field 2 if interlaced)
                 if (anc_sender) {
@@ -780,6 +790,65 @@ int main(int argc, char** argv) {
 
             if (producer_thread.joinable()) producer_thread.join();
             if (pipe_src) pipe_src->stop();
+        });
+    }
+
+    // IPMX / VSF TR-10 RTCP Sender Reports thread (sends SR+SDES CNAME on RTP port + 1 at ~5 Hz)
+    std::thread rtcp_thread;
+    if (cfg.ipmx_enabled) {
+        rtcp_thread = std::thread([&] {
+            char host_buf[128] = "win2110";
+            DWORD host_len = sizeof(host_buf);
+            GetComputerNameA(host_buf, &host_len);
+            std::string cname = std::string("win2110@") + host_buf;
+
+            RtcpSender v_rtcp, a_rtcp, anc_rtcp;
+            std::string rerr;
+            if (!cfg.audio_only) {
+                v_rtcp.open(cfg.local_ip, cfg.video_dest_ip, static_cast<uint16_t>(cfg.video_port + 1),
+                            cfg.local_ip_b, cfg.video_dest_ip_b, static_cast<uint16_t>(cfg.video_port_b + 1),
+                            cfg.st2022_7_enabled, cfg.ttl, cfg.multicast_loop, cfg.enable_dscp, cfg.video_dscp,
+                            cfg.video_ssrc, 90000, cname, rerr);
+            }
+            if (cfg.audio_enabled) {
+                a_rtcp.open(cfg.local_ip, cfg.audio_dest_ip, static_cast<uint16_t>(cfg.audio_port + 1),
+                            cfg.local_ip_b, cfg.audio_dest_ip_b, static_cast<uint16_t>(cfg.audio_port_b + 1),
+                            cfg.st2022_7_enabled, cfg.ttl, cfg.multicast_loop, cfg.enable_dscp, cfg.audio_dscp,
+                            cfg.audio_ssrc, cfg.audio_sample_rate, cname, rerr);
+            }
+            if (cfg.anc_enabled && !cfg.audio_only) {
+                anc_rtcp.open(cfg.local_ip, cfg.anc_dest_ip, static_cast<uint16_t>(cfg.anc_port + 1),
+                              cfg.local_ip_b, cfg.anc_dest_ip_b, static_cast<uint16_t>(cfg.anc_port_b + 1),
+                              cfg.st2022_7_enabled, cfg.ttl, cfg.multicast_loop, cfg.enable_dscp, cfg.anc_dscp,
+                              cfg.anc_ssrc, 90000, cname, rerr);
+            }
+
+            const DWORD interval = std::max<DWORD>(50, cfg.rtcp_interval_ms);
+            while (!g_stop.load(std::memory_order_relaxed)) {
+                uint64_t sent = 0;
+                uint32_t vts = live_video_rtp_ts.load(std::memory_order_relaxed);
+                uint32_t ats = live_audio_rtp_ts.load(std::memory_order_relaxed);
+                if (v_rtcp.is_open()) {
+                    v_rtcp.send_sr(vts,
+                                   static_cast<uint32_t>(vstats.packets_sent.load(std::memory_order_relaxed)),
+                                   static_cast<uint32_t>(vstats.bytes_sent.load(std::memory_order_relaxed)),
+                                   &sent);
+                }
+                if (a_rtcp.is_open()) {
+                    a_rtcp.send_sr(ats,
+                                   static_cast<uint32_t>(astats.packets_sent.load(std::memory_order_relaxed)),
+                                   static_cast<uint32_t>(astats.bytes_sent.load(std::memory_order_relaxed)),
+                                   &sent);
+                }
+                if (anc_rtcp.is_open()) {
+                    anc_rtcp.send_sr(vts,
+                                     static_cast<uint32_t>(anc_stats.packets_sent.load(std::memory_order_relaxed)),
+                                     static_cast<uint32_t>(anc_stats.bytes_sent.load(std::memory_order_relaxed)),
+                                     &sent);
+                }
+                if (sent > 0) rtcp_pkts_sent.fetch_add(sent, std::memory_order_relaxed);
+                Sleep(interval);
+            }
         });
     }
 
@@ -816,6 +885,7 @@ int main(int argc, char** argv) {
         uint64_t cur_abytes = astats.bytes_sent.load();
         uint64_t cur_apkts  = astats.packets_sent.load();
         uint64_t cur_anc    = anc_stats.packets_sent.load();
+        uint64_t cur_rtcp   = rtcp_pkts_sent.load();
 
         double fps_actual = static_cast<double>(cur_frames - prev_frames) / dt;
         double v_mbps = (static_cast<double>(cur_vbytes - prev_vbytes) * 8.0) / (dt * 1e6);
@@ -830,20 +900,22 @@ int main(int argc, char** argv) {
 
         if (cfg.json_status) {
             std::printf("{\"event\":\"stats\",\"uptime\":%.1f,\"fps\":%.2f,\"videoMbps\":%.2f,"
-                        "\"audioMbps\":%.2f,\"pps\":%.0f,\"frames\":%llu,\"audioPkts\":%llu,\"ancPkts\":%llu,"
+                        "\"audioMbps\":%.2f,\"pps\":%.0f,\"frames\":%llu,\"audioPkts\":%llu,\"ancPkts\":%llu,\"rtcpPkts\":%llu,"
                         "\"lateFrames\":%llu,\"errors\":%llu,\"maxJitterUs\":%llu,"
-                        "\"ptpLocked\":%s,\"ptpDomain\":%u,\"ptpGmId\":\"%s\",\"ptpOffsetUs\":%lld}\n",
+                        "\"ptpLocked\":%s,\"ptpDomain\":%u,\"ptpGmId\":\"%s\",\"ptpOffsetUs\":%lld,\"ipmx\":%s}\n",
                         uptime, fps_actual, v_mbps, a_mbps, pps,
                         static_cast<unsigned long long>(cur_frames),
                         static_cast<unsigned long long>(cur_apkts),
                         static_cast<unsigned long long>(cur_anc),
+                        static_cast<unsigned long long>(cur_rtcp),
                         static_cast<unsigned long long>(cur_late),
                         static_cast<unsigned long long>(cur_verr),
                         static_cast<unsigned long long>(cur_jitter),
                         ps.locked ? "true" : "false",
                         static_cast<unsigned>(ps.domain),
                         json_escape(ps.gm_id).c_str(),
-                        static_cast<long long>(ps.offset_us));
+                        static_cast<long long>(ps.offset_us),
+                        cfg.ipmx_enabled ? "true" : "false");
             std::fflush(stdout);
         } else {
             std::printf("\r[TX %5.1fs] %.2f fps | V: %.1f Mbps | A: %.2f Mbps | ANC: %llu | PTP: %s | err: %llu   ",
@@ -862,6 +934,7 @@ int main(int argc, char** argv) {
 
     if (video_thread.joinable()) video_thread.join();
     if (audio_thread.joinable()) audio_thread.join();
+    if (rtcp_thread.joinable()) rtcp_thread.join();
     if (wasapi_src) wasapi_src->stop();
     if (audio_pipe_src) audio_pipe_src->stop();
     if (ptp) ptp->stop();
@@ -871,11 +944,13 @@ int main(int argc, char** argv) {
     if (!cfg.json_status) {
         std::cout << "\nStopped cleanly. Frames: " << vstats.frames_sent.load()
                   << ", Audio pkts: " << astats.packets_sent.load()
-                  << ", ANC pkts: " << anc_stats.packets_sent.load() << "\n";
+                  << ", ANC pkts: " << anc_stats.packets_sent.load()
+                  << ", RTCP pkts: " << rtcp_pkts_sent.load() << "\n";
     } else {
         std::cout << "{\"event\":\"stopped\",\"frames\":" << vstats.frames_sent.load()
                   << ",\"audioPkts\":" << astats.packets_sent.load()
-                  << ",\"ancPkts\":" << anc_stats.packets_sent.load() << "}\n" << std::flush;
+                  << ",\"ancPkts\":" << anc_stats.packets_sent.load()
+                  << ",\"rtcpPkts\":" << rtcp_pkts_sent.load() << "}\n" << std::flush;
     }
     return 0;
 }
