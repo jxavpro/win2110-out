@@ -254,9 +254,10 @@ public:
             if (SUCCEEDED(res.As(&tex))) {
                 D3D11_TEXTURE2D_DESC desc {};
                 tex->GetDesc(&desc);
-                // Convert directly on GPU from the acquired desktop texture
-                ok = gpu_conv_.convert(tex.Get(), desc.Format, dst_packed);
-                if (ok) {
+                // Convert directly on GPU from the acquired desktop texture (async double-buffered staging)
+                bool wrote = false;
+                ok = gpu_conv_.convert(tex.Get(), desc.Format, dst_packed, wrote);
+                if (ok && wrote) {
                     has_frame_ = true;
                     updated = true;
                     ++frame_seq_;

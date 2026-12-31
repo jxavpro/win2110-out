@@ -320,6 +320,7 @@ public partial class MainWindow : Window
 
     private string _lastScreenInfo = "";
     private string _lastGpuInfo = "";
+    private string _lastTxInfo = "";
 
     private void SendEngineCommand(string cmd)
     {
@@ -704,6 +705,7 @@ public partial class MainWindow : Window
 
         _lastScreenInfo = "";
         _lastGpuInfo = "";
+        _lastTxInfo = "";
         _engineProc = new Process { StartInfo = psi, EnableRaisingEvents = true };
         _engineProc.OutputDataReceived += (_, ev) => { if (!string.IsNullOrWhiteSpace(ev.Data)) Dispatcher.BeginInvoke(() => HandleEngineJson(ev.Data)); };
         _engineProc.ErrorDataReceived += (_, ev) =>
@@ -715,14 +717,14 @@ public partial class MainWindow : Window
                     _lastScreenInfo = ev.Data;
                 else if (ev.Data.StartsWith("GPU converter", StringComparison.Ordinal))
                     _lastGpuInfo = ev.Data;
+                else if (ev.Data.StartsWith("TX backend:", StringComparison.Ordinal))
+                    _lastTxInfo = ev.Data;
                 else
                 {
                     FooterLog.Text = ev.Data;
                     return;
                 }
-                FooterLog.Text = string.IsNullOrEmpty(_lastScreenInfo)
-                    ? _lastGpuInfo
-                    : (string.IsNullOrEmpty(_lastGpuInfo) ? _lastScreenInfo : $"{_lastScreenInfo}  |  {_lastGpuInfo}");
+                FooterLog.Text = string.Join("  |  ", new[] { _lastTxInfo, _lastScreenInfo, _lastGpuInfo }.Where(s => !string.IsNullOrEmpty(s)));
             });
         };
         _engineProc.Exited += (_, _) => Dispatcher.BeginInvoke(() => SetRunningUi(false));

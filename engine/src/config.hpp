@@ -139,6 +139,7 @@ struct Config {
     bool vblank_gap = true;            // ST 2110-21 gapped pacing
     double active_window_ratio = 0.92;
     uint32_t tx_threads = 1;           // Video TX worker threads (1 = sequential, 2..8 = parallel row slices)
+    bool use_rio = true;               // Use Winsock Registered I/O (RIO) batched ring-buffer sends when available
 
     // Video network - Primary (Leg A / Red)
     std::string local_ip = "0.0.0.0";

@@ -94,15 +94,19 @@ public:
             return false;
         }
 
-        // Staging readback buffer (half the size of BGRA!)
+        // Double-buffered async staging readback (pipelined: read frame N-1 while GPU copies frame N!)
         D3D11_BUFFER_DESC stdesc {};
         stdesc.ByteWidth = static_cast<UINT>(total_bytes_);
         stdesc.Usage = D3D11_USAGE_STAGING;
         stdesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        if (FAILED(device_->CreateBuffer(&stdesc, nullptr, &staging_))) {
-            err_out = "CreateBuffer staging failed";
-            return false;
+        for (int i = 0; i < 2; ++i) {
+            if (FAILED(device_->CreateBuffer(&stdesc, nullptr, &staging_[i]))) {
+                err_out = "CreateBuffer staging failed";
+                return false;
+            }
         }
+        stage_idx_ = 0;
+        has_pending_stage_ = false;
 
         // Compile HLSL compute shader
         const char* hlsl = R"(
@@ -323,7 +327,8 @@ void CSIP10(uint3 dtid : SV_DispatchThreadID) {
         return true;
     }
 
-    bool convert(ID3D11Texture2D* src_tex, DXGI_FORMAT src_fmt, uint8_t* dst_packed) {
+    bool convert(ID3D11Texture2D* src_tex, DXGI_FORMAT src_fmt, uint8_t* dst_packed, bool& wrote_frame) {
+        wrote_frame = false;
         if (!ready_ || !src_tex || !dst_packed) return false;
 
         // Create SRV for this frame's DXGI texture
@@ -374,14 +379,28 @@ void CSIP10(uint3 dtid : SV_DispatchThreadID) {
         context_->CSSetShaderResources(0, 1, null_srv);
         context_->CSSetUnorderedAccessViews(0, 1, null_uav, nullptr);
 
-        // Copy compact packed ST 2110-20 buffer to CPU
-        context_->CopyResource(staging_.Get(), gpu_out_.Get());
+        // Queue async GPU -> staging copy for current frame
+        const int cur = stage_idx_;
+        const int prev = cur ^ 1;
+        context_->CopyResource(staging_[cur].Get(), gpu_out_.Get());
+
+        // Read back the PREVIOUS staging buffer (already complete -> zero GPU stall!).
+        // On the very first frame, read 'cur' synchronously so output starts immediately.
+        int read_idx = has_pending_stage_ ? prev : cur;
+        UINT map_flags = has_pending_stage_ ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0;
         D3D11_MAPPED_SUBRESOURCE map {};
-        if (FAILED(context_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &map))) {
+        HRESULT mhr = context_->Map(staging_[read_idx].Get(), 0, D3D11_MAP_READ, map_flags, &map);
+        if (mhr == DXGI_ERROR_WAS_STILL_DRAWING) {
+            return true; // Skip swap so caller keeps previous clean buffer
+        }
+        if (FAILED(mhr)) {
             return false;
         }
         std::memcpy(dst_packed, map.pData, total_bytes_);
-        context_->Unmap(staging_.Get(), 0);
+        context_->Unmap(staging_[read_idx].Get(), 0);
+        has_pending_stage_ = true;
+        stage_idx_ = prev;
+        wrote_frame = true;
         return true;
     }
 
@@ -389,8 +408,11 @@ void CSIP10(uint3 dtid : SV_DispatchThreadID) {
 
     void release() {
         ready_ = false;
+        has_pending_stage_ = false;
+        stage_idx_ = 0;
         cs_.Reset();
-        staging_.Reset();
+        staging_[0].Reset();
+        staging_[1].Reset();
         uav_.Reset();
         gpu_out_.Reset();
         cb_.Reset();
@@ -415,7 +437,9 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer> cb_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> gpu_out_;
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> uav_;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> staging_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> staging_[2];
+    int stage_idx_ = 0;
+    bool has_pending_stage_ = false;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> cs_;
 };
 

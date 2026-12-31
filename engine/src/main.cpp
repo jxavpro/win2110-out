@@ -63,6 +63,7 @@ static void print_usage() {
         << "  --codec <raw|ip10>          Video codec: raw (ST 2110-20) | ip10 (Blackmagic IP10 10:8, ST 2110-22)\n"
         << "  --tp-mode <N|NL|W>          ST 2110-21 sender type (default: N)\n"
         << "  --tx-threads <1..8>         Parallel video TX worker threads (default: 1)\n"
+        << "  --no-rio                    Disable Winsock Registered I/O (fall back to send())\n"
         << "  --max-payload <bytes>       Max RTP payload bytes (default: 1280, max 1420)\n"
         << "  --no-vblank-gap             Spread packets across 100% of frame period\n\n"
         << "Sources:\n"
@@ -155,6 +156,7 @@ static bool parse_args(int argc, char** argv, Config& cfg, std::string& err) {
         else if (a == "--no-anc-hdr") cfg.anc_hdr_meta = false;
         else if (a == "--st2022-7") cfg.st2022_7_enabled = true;
         else if (a == "--no-ptp") cfg.ptp_enabled = false;
+        else if (a == "--no-rio") cfg.use_rio = false;
         else if (a == "--ipmx") cfg.ipmx_enabled = true;
         else if (a == "--standard") {
             const char* v = need("--standard"); if (!v) return false;
@@ -553,6 +555,11 @@ int main(int argc, char** argv) {
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 
             St2110VideoSender vsender(cfg, video_sock_a, cfg.st2022_7_enabled ? &video_sock_b : nullptr, vstats);
+            if (vsender.is_using_rio()) {
+                std::cerr << "TX backend: Winsock RIO (registered ring buffer, " << vsender.thread_count() << " thread(s))\n";
+            } else {
+                std::cerr << "TX backend: Winsock send()" << (vsender.rio_fallback_reason().empty() ? "" : (" (RIO fallback: " + vsender.rio_fallback_reason() + ")")) << "\n";
+            }
             std::unique_ptr<St2110AncSender> anc_sender;
             if (cfg.anc_enabled) {
                 anc_sender = std::make_unique<St2110AncSender>(
